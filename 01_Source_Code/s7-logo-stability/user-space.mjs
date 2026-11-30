@@ -1,4 +1,4 @@
-import {mkdir,readdir,readFile,writeFile,rename,rm,stat} from 'node:fs/promises';
+import {mkdir,readdir,readFile,writeFile,rename,rm,stat,chown,chmod} from 'node:fs/promises';
 import {join,resolve,sep} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import sharp from 'sharp';
@@ -74,14 +74,50 @@ export function userSpace(root,{storage}={}){
   for(const row of rows)await deleteTask(user,row.id,{online:false});
   return {deleted:rows.length};
  }
+ async function cloudImage(id,image){
+  if(image.storage)return image.storage;
+  if(!storage||!image.bytes)return null;
+  try{return await storage.publish(id,image.bytes);}catch{console.error('generation_image_upload_pending');return null;}
+ }
+ async function removeLocalImages(folder,images){
+  if(!storage)return;
+  for(const image of images)if(image.storage){
+   if(!/^image-\d+\.png$/.test(image.name))fail('文件不存在',404);
+   const files=[join(folder,image.name),join(folder,'preview-v1-'+image.name.replace(/\.png$/,'.webp'))];
+   let local=false;for(const file of files)try{await stat(file);local=true;}catch(error){if(error.code!=='ENOENT')throw error;}
+   if(!local)continue;
+   await storage.verify(image.storage);
+   await rm(join(folder,image.name),{force:true});
+   await rm(join(folder,'preview-v1-'+image.name.replace(/\.png$/,'.webp')),{force:true});
+  }
+ }
  async function save(user,{taskId,kind,model,images,recordId}){
   const persist=async()=>{
   if(taskId)await ensureTask(user,taskId);
   if(recordId&&!/^[0-9a-f-]{36}$/.test(recordId))fail('结果编号无效',400);
   const parent=directory(user),id=recordId||randomUUID(),pending=join(parent,'.'+randomUUID()),target=join(parent,id);
-  if(recordId){try{const existing=JSON.parse(await readFile(join(target,'record.json'),'utf8'));if(existing.taskId!==taskId||existing.kind!==kind||existing.model!==(model||null)||existing.images.map(image=>image.label).join('\n')!==images.map(image=>image.label).join('\n'))fail('结果编号冲突',409);let changed=false;for(let n=0;n<images.length;n++)if(images[n].storage&&JSON.stringify(existing.images[n].storage)!==JSON.stringify(images[n].storage)){existing.images[n].storage=images[n].storage;changed=true;}if(changed){const file=join(target,'record.json'),temporary=file+'.'+randomUUID();try{await writeFile(temporary,JSON.stringify(existing),{flag:'wx'});await rename(temporary,file);}finally{await rm(temporary,{force:true});}}return existing;}catch(error){if(error.code!=='ENOENT')throw error;}}
+  if(recordId){
+   let existing;try{existing=JSON.parse(await readFile(join(target,'record.json'),'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+   if(existing){
+    if(existing.taskId!==taskId||existing.kind!==kind||existing.model!==(model||null)||existing.images.map(image=>image.label).join('\n')!==images.map(image=>image.label).join('\n'))fail('结果编号冲突',409);
+    let changed=false;
+    for(let n=0;n<images.length;n++){
+     const descriptor=existing.images[n].storage||await cloudImage(id,images[n]);
+     if(descriptor&&JSON.stringify(existing.images[n].storage)!==JSON.stringify(descriptor)){existing.images[n].storage=descriptor;changed=true;}
+    }
+    if(changed){
+     const file=join(target,'record.json'),temporary=file+'.'+randomUUID(),metadata=await stat(file);
+     try{
+      await writeFile(temporary,JSON.stringify(existing),{flag:'wx'});
+      if(process.platform!=='win32'){await chown(temporary,metadata.uid,metadata.gid);await chmod(temporary,metadata.mode&0o777);}
+      await rename(temporary,file);
+     }finally{await rm(temporary,{force:true});}
+    }
+    await removeLocalImages(target,existing.images);return existing;
+   }
+  }
   await mkdir(pending,{recursive:true});
-  try{const entries=[];for(let i=0;i<images.length;i++){const image=images[i],name=`image-${i}.png`;await writeFile(join(pending,name),image.bytes,{flag:'wx'});entries.push({name,label:image.label,url:taskId?`/api/my-space/tasks/${taskId}/image/${id}/${name}`:`/api/my-space/image/${id}/${name}`,...(image.storage?{storage:image.storage}:{})});}
+  try{const entries=[];for(let i=0;i<images.length;i++){const image=images[i],name=`image-${i}.png`,descriptor=await cloudImage(id,image);if(!descriptor)await writeFile(join(pending,name),image.bytes,{flag:'wx'});entries.push({name,label:image.label,url:taskId?`/api/my-space/tasks/${taskId}/image/${id}/${name}`:`/api/my-space/image/${id}/${name}`,...(descriptor?{storage:descriptor}:{})});}
    const record={id,taskId:taskId||null,kind,model:model||null,createdAt:new Date().toISOString(),images:entries};await writeFile(join(pending,'record.json'),JSON.stringify(record),{flag:'wx'});await rename(pending,target);return record;
   }catch(error){await rm(pending,{recursive:true,force:true});throw error;}
   };
@@ -94,6 +130,8 @@ export function userSpace(root,{storage}={}){
  }
  async function image(user,id,name,taskId,preview=false){safe(id);if(!/^image-\d+\.png$/.test(name))fail('文件不存在',404);if(taskId)await ensureTask(user,taskId);try{
   const folder=join(directory(user),id),record=JSON.parse(await readFile(join(folder,'record.json'),'utf8'));if((record.taskId||null)!==(taskId||null))fail('文件不存在',404);
+  const entry=record.images.find(image=>image.name===name);if(!entry)fail('文件不存在',404);
+  if(entry.storage&&storage)return storage.read(entry.storage,preview);
   if(!preview)return await readFile(join(folder,name));
   const file=join(folder,'preview-v1-'+name.replace(/\.png$/,'.webp'));
   try{return await readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}

@@ -23,6 +23,7 @@ import {batchService} from './batches.mjs';
 import {acceptanceService} from './acceptance.mjs';
 import {readSeedLogo} from './seed-logo.mjs';
 import {workspaceAuth,requestScope} from './workspace-auth.mjs';
+import {dailyTaskStats} from './admin-task-stats.mjs';
 import {logoLibrary} from './logo-library.mjs';
 import {buildProductCategories} from './public/product-categories.js';
 import {createDemoHandler} from './s7-logo-stability/demo-server.mjs';
@@ -161,8 +162,9 @@ export const server=http.createServer((req,res)=>requestScope.run({},async()=>{
    workspaceUser=users.requireUser(req);
    if(path==='/api/auth/session'&&req.method==='GET')return json(workspaceUser);
    users.requireAdmin(workspaceUser);
+   if(path==='/api/auth/task-stats'&&req.method==='GET')return json(await dailyTaskStats(process.env.S7_SPACE_DIR||join(data,'user-spaces'),users.users(),url.searchParams.get('date')));
    if(path==='/api/auth/users'&&req.method==='GET')return json(users.users());
-   if(path==='/api/auth/users'&&req.method==='POST'){const v=await input();return json(users.createUser(v.username,v.password),201);}
+   if(path==='/api/auth/users'&&req.method==='POST'){const v=await input();if(v.role!==undefined&&!['BUSINESS','DESIGNER'].includes(v.role))bad('请选择业务员或设计师角色');return json(users.createUser(v.username,v.password,v.role),201);}
    if(/^\/api\/auth\/users\/[^/]+\/review$/.test(path)&&req.method==='POST')return json(users.reviewUser(workspaceUser,path.split('/')[4],(await input()).decision));
    if(/^\/api\/auth\/users\/[^/]+$/.test(path)&&req.method==='POST')return json(users.updateUser(workspaceUser,path.split('/')[4],await input()));
    bad('账号接口不存在',404);
@@ -172,7 +174,7 @@ export const server=http.createServer((req,res)=>requestScope.run({},async()=>{
   if(req.method==='GET'&&path==='/api/health')return json({ok:true,app:'render-assistant-local',...(process.env.APP_ACCEPTANCE_INSTANCE?{acceptanceInstance:process.env.APP_ACCEPTANCE_INSTANCE}:{})});
   if(path==='/api/acceptance'&&req.method==='GET')return json(acceptance.snapshot());
   if(path==='/api/acceptance/run'&&req.method==='POST')return json(acceptance.start());
-  const actor=workspaceUser?{...workspaceUser,role:workspaceUser.role==='ADMIN'?'ADMIN':'DESIGNER'}:auth.actor(req),input=async()=>{try{return await(await body(req)).json();}catch{bad('请求格式不正确');}};
+  const actor=workspaceUser||auth.actor(req),input=async()=>{try{return await(await body(req)).json();}catch{bad('请求格式不正确');}};
   if(path==='/api/logo-library'&&req.method==='GET')return json(logoAssets.list());
   if(path==='/api/logo-library'&&req.method==='POST'){
    const form=await(await body(req)).formData(),file=form.get('file');

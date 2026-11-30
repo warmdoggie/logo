@@ -12,6 +12,7 @@ import {renderLogoSet} from './index.mjs';
 import {processLogo,prepareLogoForPlacement,cropLogoForPlacement} from './logo-processing.mjs';
 import {validateAiLogoOutput} from './ai-logo-processing.mjs';
 import {refineTransparentLogo} from './logo-refinement.mjs';
+import {recoverLogoLibraryLinks} from './legacy-logo-library.mjs';
 import {createAiLogoProcessor,getAiLogoProviderStatus} from './ai-logo-provider.mjs';
 import {pickAspectRatio} from './ai-mockup-generation.mjs';
 import {createAiMockupRenderer,getAiMockupProviderStatus} from './ai-mockup-provider.mjs';
@@ -110,11 +111,23 @@ function productLibraryView(products){
   }));
 }
 
+function processedLogoName(task,input,processing,fallback){
+  if(!task)return fallback;
+  const clean=value=>String(value||'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().replace(/[. ]+$/,'').slice(0,80);
+  const index=Number.isSafeInteger(input.logoIndex)&&input.logoIndex>0?input.logoIndex:null;
+  return `${clean(task.title)}${index?`-Logo${index}`:''}-${processing}.png`;
+}
+
 async function saveWorkspaceLogo(req,bytes,name,{aiRefined=false}={}){
   const form=new FormData();form.set('file',new Blob([bytes],{type:'image/png'}),name);
   if(aiRefined)form.set('aiRefined','true');
   const response=await fetch((process.env.S7_WORKSPACE_URL||'http://127.0.0.1:3210')+'/api/logo-library',{method:'POST',headers:{cookie:req.headers.cookie||''},body:form,signal:AbortSignal.timeout(20000)});
   const result=await response.json();if(!response.ok)throw Error(result.error||`Logo 库保存失败（HTTP ${response.status}）`);return result;
+}
+
+async function renameWorkspaceLogo(req,id,name){
+  const response=await fetch((process.env.S7_WORKSPACE_URL||'http://127.0.0.1:3210')+`/api/logo-library/${encodeURIComponent(id)}`,{method:'PATCH',headers:{cookie:req.headers.cookie||'','content-type':'application/json'},body:JSON.stringify({name}),signal:AbortSignal.timeout(20000)});
+  const result=await response.json();if(!response.ok)throw Object.assign(Error(result.error||'Logo 名称保存失败'),{status:response.status});return result;
 }
 
 async function loadWorkspaceLogoLibrary(req){
@@ -141,12 +154,21 @@ async function productImage(product,req){
   return {bytes:Buffer.from(await response.arrayBuffer()),contentType:response.headers.get('content-type')||'application/octet-stream'};
 }
 
-export function createDemoHandler({aiProcessor=createAiLogoProcessor(),aiStatus=()=>getAiLogoProviderStatus(),aiMockupStatus=()=>getAiMockupProviderStatus(),mockupRenderer=createAiMockupRenderer(),productCatalog=loadProductCatalog,productTemplate=loadProductTemplate,logoCatalog=loadWorkspaceLogoLibrary,logoImage=loadWorkspaceLogoImage,saveLogoToLibrary=saveWorkspaceLogo,authenticate=process.env.APP_MULTI_USER==='1'?authenticateWorkspace:null,spaceDir=process.env.S7_SPACE_DIR||join(ROOT,'..','data','user-spaces'),multiLogoEnabled=process.env.S7_MULTI_LOGO_ENABLED!=='0',schedulerOptions,generationStorage=process.env.LOGO_OSS_STORAGE_ROLE_ARN?createGenerationStorage():null}={}){
+export function createDemoHandler({aiProcessor=createAiLogoProcessor(),aiStatus=()=>getAiLogoProviderStatus(),aiMockupStatus=()=>getAiMockupProviderStatus(),mockupRenderer=createAiMockupRenderer(),productCatalog=loadProductCatalog,productTemplate=loadProductTemplate,logoCatalog=loadWorkspaceLogoLibrary,logoImage=loadWorkspaceLogoImage,saveLogoToLibrary=saveWorkspaceLogo,renameLogoInLibrary=renameWorkspaceLogo,authenticate=process.env.APP_MULTI_USER==='1'?authenticateWorkspace:null,spaceDir=process.env.S7_SPACE_DIR||join(ROOT,'..','data','user-spaces'),multiLogoEnabled=process.env.S7_MULTI_LOGO_ENABLED!=='0',schedulerOptions,generationStorage=process.env.LOGO_OSS_STORAGE_ROLE_ARN?createGenerationStorage():null}={}){
   const foilPolicy=createFoilPolicy({productCatalog,productTemplate});
   const spaces=userSpace(spaceDir,{storage:generationStorage});
   const activeMutations=new Map(),deletingUsers=new Set();
   const scheduled=createScheduledGenerations({...schedulerOptions,spaces});
   const readLogo=async(input,user)=>input.logoAssetUrl?(await spaces.taskAssetFromUrl(user,input.taskId,input.logoAssetUrl)).bytes:Buffer.from(input.logoImage||'','base64');
+  const saveProcessedLogo=async(req,task,input,source,processed,name,options={})=>{
+    let originalLogoLibrary=null,logoLibrary=null;const errors=[];
+    try{
+      const original=await sharp(input.originalLogoImage?Buffer.from(input.originalLogoImage,'base64'):source).png().toBuffer();
+      originalLogoLibrary=await saveLogoToLibrary(req,original,processedLogoName(task,input,'原图','Logo-原图.png'));
+    }catch(error){errors.push(`原图入库失败：${error.message}`);}
+    try{logoLibrary=await saveLogoToLibrary(req,processed,name,options);}catch(error){errors.push(`透明底入库失败：${error.message}`);}
+    return {logoName:name,logoLibrary,originalLogoLibrary,logoLibraryError:errors.join('；')||null};
+  };
   const readGenerationLogo=async(input,user)=>{
     const source=await readLogo(input,user);
     if(input.processLogo!==true)return processLogo(source,{removeWhiteBackground:false});
@@ -186,6 +208,12 @@ export function createDemoHandler({aiProcessor=createAiLogoProcessor(),aiStatus=
           json(res,200,await spaces.deleteAllTasks(user));return;
         }
       }
+      const logoLinksMatch=url.pathname.match(/^\/api\/my-space\/tasks\/([^/]+)\/logo-library-links$/);
+      if(user&&req.method==='POST'&&logoLinksMatch){
+        const task=await spaces.task(user,logoLinksMatch[1]);
+        const links=await recoverLogoLibraryLinks(task.state.taskLogos||[],await logoCatalog(req),id=>logoImage(req,id));
+        json(res,200,{links});return;
+      }
       const taskMatch=url.pathname.match(/^\/api\/my-space\/tasks\/([^/]+)$/);
       if(user&&taskMatch){
         if(req.method==='GET'){json(res,200,url.searchParams.get('summary')==='1'?await spaces.taskSummary(user,taskMatch[1]):await spaces.task(user,taskMatch[1]));return;}
@@ -219,6 +247,8 @@ export function createDemoHandler({aiProcessor=createAiLogoProcessor(),aiStatus=
       if(user&&req.method==='GET'&&url.pathname==='/api/my-space/history'){json(res,200,await spaces.history(user,url.searchParams.get('taskId')));return;}
       const imageMatch=url.pathname.match(/^\/api\/my-space\/image\/([^/]+)\/([^/]+)$/);
       if(user&&req.method==='GET'&&imageMatch){const preview=url.searchParams.get('preview')==='1',location=await spaces.imageRedirect(user,imageMatch[1],imageMatch[2],undefined,preview);if(location){res.writeHead(302,{Location:location,'cache-control':'private, no-store'});res.end();return;}const bytes=await spaces.image(user,imageMatch[1],imageMatch[2],undefined,preview);res.writeHead(200,{'content-type':preview?'image/webp':'image/png','cache-control':'private, no-store'});res.end(bytes);return;}
+      const logoRenameMatch=url.pathname.match(/^\/api\/logo-library\/([^/]+)$/);
+      if(req.method==='PATCH'&&logoRenameMatch){await ensureUser();json(res,200,await renameLogoInLibrary(req,decodeURIComponent(logoRenameMatch[1]),(await body(req)).name));return;}
       if(req.method==='GET'){
         if(url.pathname==='/healthz'){json(res,200,{ok:true,service:'s7-logo-stability'});return;}
         if(url.pathname==='/api/ai-logo/status'){json(res,200,aiStatus());return;}
@@ -275,16 +305,16 @@ export function createDemoHandler({aiProcessor=createAiLogoProcessor(),aiStatus=
         const input=await body(req);
         const targetColor=input.targetColor??'#000000';
         if(!['#000000','original'].includes(targetColor))throw Object.assign(Error('Logo 加工颜色选项无效'),{status:400});
-        if(user&&input.taskId)await spaces.task(user,input.taskId);
+        const task=user&&input.taskId?await spaces.task(user,input.taskId):null;
         const preserveDetails=input.preserveDetails===true&&targetColor==='original';
         const sourceLogo=await readLogo(input,user),processed=await aiProcessor(sourceLogo,{targetColor,preserveDetails});
         const validated=await validateAiLogoOutput(processed?.bytes||processed);
         const output=preserveDetails?validated:await validateAiLogoOutput(await refineTransparentLogo(validated.bytes,{targetColor}));
         await ensureUser();
-        const logoName=targetColor==='original'?'AI 加工 Logo（保留原色）.png':'AI 加工 Logo（黑色）.png';
+        const logoName=processedLogoName(task,input,'透明底',targetColor==='original'?'AI 加工 Logo（保留原色）.png':'AI 加工 Logo（黑色）.png');
         if(user)await spaces.save(user,{taskId:input.taskId,kind:targetColor==='original'?'Logo加工（保留原色）':'Logo加工（黑色）',model:processed?.model,images:[{label:'上传的Logo',bytes:await sharp(sourceLogo).png().toBuffer()},{label:'透明Logo',bytes:output.bytes}]});
-        let logoLibrary=null,logoLibraryError=null;try{logoLibrary=await saveLogoToLibrary(req,output.bytes,logoName,{aiRefined:preserveDetails});}catch(error){logoLibraryError=error.message||'Logo 库保存失败';}
-        json(res,200,{width:output.width,height:output.height,provider:processed?.provider||null,model:processed?.model||null,targetColor,logoLibrary,logoLibraryError,dataUrl:`data:image/png;base64,${output.bytes.toString('base64')}`});
+        const library=await saveProcessedLogo(req,task,input,sourceLogo,output.bytes,logoName,{aiRefined:preserveDetails});
+        json(res,200,{width:output.width,height:output.height,provider:processed?.provider||null,model:processed?.model||null,targetColor,...library,dataUrl:`data:image/png;base64,${output.bytes.toString('base64')}`});
         return;
       }
       if(req.method==='POST'&&url.pathname==='/api/ai-render-logos'){
@@ -359,20 +389,29 @@ export function createDemoHandler({aiProcessor=createAiLogoProcessor(),aiStatus=
         json(res,200,{width:meta.width,height:meta.height,dataUrl:`data:image/png;base64,${processed.toString('base64')}`});
         return;
       }
+      if(req.method==='POST'&&url.pathname==='/api/save-logo'){
+        await ensureUser();
+        const input=await body(req),name=typeof input.name==='string'?input.name.trim():'';
+        if(!name||name.length>120)throw Object.assign(Error('Logo 名称需为 1–120 个字。'),{status:400});
+        if(user&&input.taskId)await spaces.task(user,input.taskId);
+        const bytes=await sharp(await readLogo(input,user)).png().toBuffer();
+        json(res,200,await saveLogoToLibrary(req,bytes,name,{aiRefined:input.aiRefined===true}));
+        return;
+      }
       if(req.method==='POST'&&url.pathname==='/api/process-logo'){
         const input=await body(req);
         const targetColor=input.targetColor??'original';
         if(!['#000000','original'].includes(targetColor))throw Object.assign(Error('Logo 加工颜色选项无效'),{status:400});
-        if(user&&input.taskId)await spaces.task(user,input.taskId);
+        const task=user&&input.taskId?await spaces.task(user,input.taskId):null;
         const sourceLogo=await readLogo(input,user);
         const isolated=await processLogo(sourceLogo,{removeWhiteBackground:input.removeWhiteBackground!==false,cropTransparentBounds:false,removeInteriorBackground:true,threshold:Number(input.threshold??24)});
         const refined=await refineTransparentLogo(isolated,{targetColor});
         const processed=input.cropTransparentBounds===false?refined:await cropLogoForPlacement(refined),meta=await sharp(processed).metadata();
         await ensureUser();
         if(user)await spaces.save(user,{taskId:input.taskId,kind:'本地Logo处理',images:[{label:'上传的Logo',bytes:await sharp(sourceLogo).png().toBuffer()},{label:'透明Logo',bytes:processed}]});
-        const logoName=targetColor==='original'?'本地加工 Logo（保留主色）.png':'本地加工 Logo（黑色）.png';
-        let logoLibrary=null,logoLibraryError=null;try{logoLibrary=await saveLogoToLibrary(req,processed,logoName);}catch(error){logoLibraryError=error.message||'Logo 库保存失败';}
-        json(res,200,{width:meta.width,height:meta.height,provider:'LOCAL',targetColor,logoLibrary,logoLibraryError,dataUrl:`data:image/png;base64,${processed.toString('base64')}`});
+        const logoName=processedLogoName(task,input,'透明底',targetColor==='original'?'本地加工 Logo（保留主色）.png':'本地加工 Logo（黑色）.png');
+        const library=await saveProcessedLogo(req,task,input,sourceLogo,processed,logoName);
+        json(res,200,{width:meta.width,height:meta.height,provider:'LOCAL',targetColor,...library,dataUrl:`data:image/png;base64,${processed.toString('base64')}`});
         return;
       }
       if(req.method==='POST'&&url.pathname==='/api/ai-render'){

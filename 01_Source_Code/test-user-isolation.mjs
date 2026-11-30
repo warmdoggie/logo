@@ -70,8 +70,8 @@ test('用户登录、账号管理、任务和文件隔离、共享图库以及�
   assert.equal((await call('/api/rule-auth',alice,{username:'admin',password})).status,403);
   const accountsBefore=await(await call('/api/auth/users',admin)).json();
   const aliceId=accountsBefore.find(user=>user.username==='alice').id;
-  assert.equal((await call('/api/auth/users/'+aliceId,bob,{canEditProducts:true})).status,403);
-  assert.equal((await call('/api/auth/users/'+aliceId,admin,{canEditProducts:true})).status,200);
+  assert.equal((await call('/api/auth/users/'+aliceId,bob,{role:'DESIGNER'})).status,403);
+  assert.equal((await call('/api/auth/users/'+aliceId,admin,{role:'DESIGNER'})).status,200);
   assert.equal((await call('/api/auth/session',alice)).status,200);
   assert.equal((await(await call('/api/auth/session',alice)).json()).canEditProducts,true);
   assert.equal((await call('/api/auth/users',alice)).status,403);
@@ -93,7 +93,7 @@ test('用户登录、账号管理、任务和文件隔离、共享图库以及�
   await stop();await start();admin=await login('admin',password);
   const relogin=await login('alice','Alice-pass-123');assert.equal((await call('/api/tasks/'+id,relogin)).status,200);
   assert.equal((await(await call('/api/auth/session',relogin)).json()).canEditProducts,true);
-  assert.equal((await call('/api/auth/users/'+aliceId,admin,{canEditProducts:false})).status,200);
+  assert.equal((await call('/api/auth/users/'+aliceId,admin,{role:'BUSINESS'})).status,200);
   assert.equal((await call('/api/manage/products/'+product.id,relogin)).status,403);
   const users=await(await call('/api/auth/users',admin)).json();const user=users.find(u=>u.username==='alice');
   assert.equal((await call('/api/auth/users/'+user.id,admin,{disabled:true})).status,200);

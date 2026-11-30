@@ -4,6 +4,23 @@ Operational policy established on 2026-11-02. Inspect live release and container
 state before applying it; old inventories are not an authorization to remove new
 releases.
 
+## Automatic maintenance update — 2026-11-27
+
+The approved daily rules are implemented in
+[storage-maintenance](storage-maintenance/README.md). The timer runs at 03:40
+Asia/Shanghai with up to ten minutes of jitter. For routine FRAME/HR obsolete
+image cleanup, this supersedes the image-archive-before-eviction rule below:
+retain all container references and the actual current/previous application
+images; remove only recognized application images older than seven days, with
+release-state checks. No blanket image or volume prune is scheduled.
+
+Build cache expires after 168 hours unused. Abandoned snapshot staging retains
+the last seven days and at least the newest two directories under the backup
+lock. Formal recovery archives, cloud manifests, encryption keys and original
+customer data are excluded. Archived systemd journals are limited to 14 days
+and 512 MiB by the daily maintenance job. Existing OSS image-copy cleanup stays
+enabled. The snapshot consistency failure remains a separate backup issue.
+
 ## Releases and container images
 
 - Keep complete local source recovery archives for the running LOGO release and

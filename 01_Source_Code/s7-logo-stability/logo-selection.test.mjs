@@ -62,6 +62,7 @@ test('使用已保存 Logo 替换图库 Logo 后，不能沿用旧原图引用',
 test('重复打开空 Logo 库后仍显示空列表提示',async()=>{
  const {c,list}=library();Object.defineProperty(list,'textContent',{set(value){this.html=value;this.inputs=[];}});
  c.logoLibraryItems=[];c.logoLibraryPanel={hidden:true};c.productLibraryPanel={hidden:false};c.fetch=async()=>({ok:true,json:async()=>[]});
+ c.syncLogoLibraryNames=items=>assert.equal(items.length,0);
  vm.runInContext(source.slice(source.indexOf('async function openLogoLibrary()'),source.indexOf('function rowQuad(')),c);
  await c.openLogoLibrary();assert.match(list.html,/没有匹配/);c.logoLibraryPanel.hidden=true;await c.openLogoLibrary();assert.match(list.html,/没有匹配/);
 });

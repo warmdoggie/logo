@@ -23,11 +23,13 @@ async function editor(run,{readonly=false,shapeType='RECT',rotation=0,configure=
  const target=(id='zone',handle)=>({dataset:{handle},closest:()=>id?{dataset:{zone:id}}:null});
  const pointer=(type,x,y,handle,id='zone',options={})=>{dispatch(canvas,type,{clientX:x,clientY:y,target:target(id,handle),...options});for(const [id,fn]of frames){frames.delete(id);fn();}};
  const key=(key,options={})=>dispatch(main,'keydown',{key,ctrlKey:true,target:canvas,...options});
+ const control=(value)=>{const input=main.querySelector('#auto-rotation');assert.ok(input.listeners.some(l=>l.type==='change'),'rotation input is missing');input.listeners.filter(l=>l.type==='change').at(-1).fn({target:{value:String(value)}});};
+ const placement=(type)=>dispatch(canvas,type,{clientX:400,clientY:250,target:{dataset:{placement:'move',placementId:'preset'}}});
  const saved=()=>JSON.parse(drafts.get('template-editor-draft:test:1'));
  try{
   await renderTemplate(main,'test',{api:async()=>payload,esc:String,toast(){},isCurrent:()=>true,readOnly:readonly});
   await ready;images[0].onload();
-  await run({pointer,key,saved,html:()=>layer.innerHTML,main,canvas,drafts});
+  await run({pointer,key,saved,control,placement,html:()=>layer.innerHTML,main,canvas,drafts});
  }finally{leaveTemplate();globalThis.fetch=originalFetch;for(const [name,value]of previous)if(value===undefined)delete globalThis[name];else Object.defineProperty(globalThis,name,value);}
 }
 
@@ -150,3 +152,47 @@ test('rotated and pasted regions survive publishing and reading from the templat
   assert.equal(result.automation.schemes[0].targets.length,1);
  }finally{db.close();}
 },{configure:p=>{p.template.automation.areas[0].autoEligible=true;}}));
+
+for(const type of ['BODY','CARTON','FORBIDDEN'])test('numeric rotation changes '+type+' regions and retains the region center',()=>editor(({control,saved})=>{
+ control(37.5);const draft=saved(),zone=draft.zones[0];
+ assert.equal(zone.rotation,37.5);assert.equal(zone.shapeType,'ROTATED_RECT');assert.equal(zone.x,.3);assert.equal(zone.y,.2);
+ if(type!=='FORBIDDEN')assert.equal(draft.automation.areas[0].presets[0].box.rotation,37.5);
+},{configure:p=>{if(type==='FORBIDDEN'){p.template.zones[0].zoneType='no-logo';p.template.automation.areas=[];p.template.automation.schemes=[];}else p.template.automation.carriers[0].type=type;}}));
+
+test('numeric rotation changes only the selected placement and makes its logo direction custom',()=>editor(({control,placement,saved})=>{
+ placement('pointerdown');placement('pointerup');control(-30);
+ const draft=saved();assert.equal(draft.zones[0].rotation,0);assert.equal(draft.automation.areas[0].presets[0].box.rotation,-30);assert.equal(draft.automation.areas[0].presets[0].orientation,'custom');
+},{configure:p=>{p.template.automation.areas[0].presets[0].box={centerX:.4,centerY:.5,width:.04,height:.08,rotation:0};}}));
+
+for(const value of ['',181,-181,'abc','Infinity'])test('invalid numeric rotation leaves the draft unchanged: '+JSON.stringify(value),()=>editor(({control,drafts,main})=>{
+ control(value);assert.equal(drafts.size,0);assert.equal(main.querySelector('#template-error').hidden,false);
+}));
+
+test('out-of-bounds numeric region rotation is rejected without moving the region or its placements',()=>editor(({control,drafts,main})=>{
+ control(90);assert.equal(drafts.size,0);assert.equal(main.querySelector('#template-error').hidden,false);
+},{configure:p=>{p.template.zones[0].x=.01;p.template.zones[0].defaultAnchorX=.11;p.template.automation.areas[0].presets[0].box.centerX=.11;}}));
+
+test('numeric rotation respects read-only templates',()=>editor(({control,drafts})=>{control(45);assert.equal(drafts.size,0);},{readonly:true}));
+
+test('polygon numeric rotation preserves placement size and can be published and read back',()=>editor(async({control,saved})=>{
+ control(90);const draft=saved(),zone=draft.zones[0],box=draft.automation.areas[0].presets[0].box;
+ assert.equal(zone.shapeType,'POLYGON');assert.equal(zone.rotation,90);assert.ok(Math.abs(zone.width-.3)<1e-10);assert.ok(Math.abs(zone.height-.4)<1e-10);
+ assert.equal(box.width,.08);assert.equal(box.height,.2);assert.equal(box.rotation,90);assert.equal(box.centerX,.4);assert.equal(box.centerY,.5);
+ const db=new DatabaseSync(':memory:');try{
+  db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+  db.exec("ALTER TABLE TemplateZone ADD COLUMN shapeType TEXT DEFAULT 'RECT'; ALTER TABLE TemplateZone ADD COLUMN rotation REAL DEFAULT 0; ALTER TABLE TemplateZone ADD COLUMN pointsJson TEXT; INSERT INTO Product VALUES ('test','TEST','test','脸部','test.png','','','');");
+  const png=await sharp({create:{width:1000,height:500,channels:3,background:'#fff'}}).png().toBuffer(),service=templateService(db,{get:()=>png});
+  await service.publish('test',{zones:draft.zones,automation:draft.automation,baseVersion:0,changeNote:'角度验证'});
+  assert.equal(service.get('test').template.zones[0].rotation,90);
+ }finally{db.close();}
+},{shapeType:'POLYGON',configure:p=>{p.template.automation.areas[0].autoEligible=true;p.template.zones[0].points=[{x:.3,y:.2},{x:.5,y:.2},{x:.5,y:.8},{x:.3,y:.8}];}}));
+
+test('a placement angle outside its region is rejected without changing either box',()=>editor(({placement,control,drafts,main})=>{
+ placement('pointerdown');placement('pointerup');control(90);
+ assert.equal(drafts.size,0);assert.equal(main.querySelector('#template-error').hidden,false);
+},{configure:p=>{p.template.automation.areas[0].presets[0].box.width=.18;p.template.automation.areas[0].presets[0].box.height=.5;}}));
+
+test('manual region rotation is the starting angle for a subsequent numeric edit',()=>editor(({pointer,control,saved})=>{
+ pointer('pointerdown',400,72,'rotate');pointer('pointermove',578,250);pointer('pointerup',578,250);
+ control(45);assert.equal(saved().zones[0].rotation,45);assert.equal(saved().automation.areas[0].presets[0].box.rotation,45);
+}));

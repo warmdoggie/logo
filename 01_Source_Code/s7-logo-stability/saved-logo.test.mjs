@@ -7,6 +7,11 @@ function memoryStorage(){
   return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};
 }
 
+test('刷新后保留 Logo 库关联和原始命名来源',()=>{
+ const storage=memoryStorage(),logo={data:'png',name:'客户－透明底.png',libraryId:'library-one',sourceName:'original.jpg'};
+ saveLogo(storage,logo);assert.deepEqual(loadSavedLogo(storage),logo);
+});
+
 test('processed transparent logo is restored after a page reload',()=>{
   const storage=memoryStorage();
   saveLogo(storage,{data:'iVBORw0KGgo=',name:'AI processed logo.png'});

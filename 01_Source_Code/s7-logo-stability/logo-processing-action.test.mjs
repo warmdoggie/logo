@@ -21,13 +21,25 @@ function workspace(request){
 }
 
 test('local processing replaces the active Logo and retains the original for later editing',async()=>{
- const {c,logo,calls,saved}=workspace(async()=>Response.json({dataUrl:'data:image/png;base64,transparent'}));
+ const {c,logo,calls,saved}=workspace(async()=>Response.json({dataUrl:'data:image/png;base64,transparent',logoLibrary:{id:'library-one',name:'客户－Logo－透明底.png'}}));
  await c.processButton.onclick();
  assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/process-logo');
  assert.equal(calls[0].input.logoImage,'original');assert.equal(calls[0].input.targetColor,'original');
+ assert.equal(calls[0].input.logoName,'Logo.jpg');
  assert.equal(c.logoData,'transparent');assert.equal(logo.logoImage,'transparent');assert.equal(logo.sourceData,'original');
  assert.equal(logo.logoAssetUrl,undefined);assert.equal(logo.localProcessed,true);assert.equal(saved[0].data,'transparent');assert.equal(saved[0].localProcessed,true);
+ assert.equal(logo.libraryId,'library-one');assert.equal(logo.name,'客户－Logo－透明底.png');assert.equal(logo.sourceName,'Logo.jpg');
+ assert.equal(saved[0].libraryId,'library-one');assert.equal(saved[0].sourceName,'Logo.jpg');
+ await c.processButton.onclick();assert.equal(calls[1].input.logoName,'Logo.jpg');
  assert.equal(c.logoSelectionBusy,false);assert.equal(c.localLogoBusy,false);
+});
+
+test('多 Logo 处理携带当前 Logo 名称和序号用于入库',async()=>{
+ const {c,logo,calls}=workspace(async()=>Response.json({dataUrl:'data:image/png;base64,transparent'}));
+ c.taskLogos.unshift({id:'other',name:'Logo.jpg'});
+ await c.processButton.onclick();
+ assert.equal(calls[0].input.logoName,'Logo.jpg');assert.equal(calls[0].input.logoIndex,2);
+ assert.equal(logo.localProcessed,true);assert.equal(c.taskLogos[0].localProcessed,undefined);
 });
 
 test('processing failures keep the original image and allow retry',async()=>{

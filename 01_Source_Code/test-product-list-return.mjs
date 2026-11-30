@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
+import {leaveTaskStats} from './public/account-ui.js';
 import {buildProductCategories,categoryFields,bindCategoryFields} from './public/product-categories.js';
 
 const source=await readFile(new URL('./public/app.js',import.meta.url),'utf8');
@@ -23,7 +24,7 @@ function workspace(){
   location:{hash:'#/products'},window:{scrollY:0,scrollTo(_x,y){this.scrollY=y;scrolls.push(y);}},
   document:{querySelector:selector=>selector==='#breadcrumb'?breadcrumb:nodes.get(selector),querySelectorAll:()=>[]},URL:{revokeObjectURL(){}},
   api:async()=>structuredClone(products),heading:()=>'',card:product=>`<article>${product.sku}</article>`,esc:value=>value,toast(){},
-  leaveTemplate:()=>true,leaveLogo:()=>true,leaveWorkspace:async()=>true,leaveBatch(){},renderTemplate:async()=>{main.innerHTML='template editor';}
+  leaveTemplate:()=>true,leaveLogo:()=>true,leaveWorkspace:async()=>true,leaveTaskStats,leaveBatch(){},renderTemplate:async()=>{main.innerHTML='template editor';}
  });
  vm.runInContext(source.slice(source.indexOf('function empty('),source.indexOf('async function renderLogoLibrary(')),c);
  vm.runInContext(source.slice(source.indexOf('async function route(){'),source.indexOf("document.addEventListener('click'")),c);

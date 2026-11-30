@@ -17,7 +17,7 @@ export function templateService(db,storage) {
    const shapeType=z.shapeType||'RECT';if(!['RECT','ROTATED_RECT','POLYGON'].includes(shapeType))fail('区域形状不正确');let points=null;if(shapeType==='POLYGON'){try{points=z.points||JSON.parse(z.pointsJson||'[]');}catch{fail('多边形节点格式不正确');}const error=polygonError(points);if(error)fail(error);z={...z,...bounds(points)};}const name=text(z.name,`区域 ${i+1} 名称`), x=number(z.x,'x',0,1), y=number(z.y,'y',0,1), width=number(z.width,'区域宽度',0.001,1),height=number(z.height,'区域高度',0.001,1);
    if(x+width>1.000001||y+height>1.000001)fail('区域不能超出产品图边界');
    if(typeof z.note!=='string'||z.note.length>2000)fail('备注不能超过 2000 字');
-   const row={shapeType,rotation:shapeType==='ROTATED_RECT'?number(z.rotation,'区域角度',-180,180):0,pointsJson:points?JSON.stringify(points):null,zoneType:z.zoneType,name,x,y,width,height,defaultAnchorX:null,defaultAnchorY:null,maxLogoWidthRatio:null,maxLogoHeightRatio:null,defaultRotation:null,allowRotation:null,orientation:null,isDefault:null,note:z.note};
+   const row={shapeType,rotation:shapeType==='ROTATED_RECT'||shapeType==='POLYGON'?number(shapeType==='POLYGON'?z.rotation??0:z.rotation,'区域角度',-180,180):0,pointsJson:points?JSON.stringify(points):null,zoneType:z.zoneType,name,x,y,width,height,defaultAnchorX:null,defaultAnchorY:null,maxLogoWidthRatio:null,maxLogoHeightRatio:null,defaultRotation:null,allowRotation:null,orientation:null,isDefault:null,note:z.note};
    const polygon=zonePoints(row,image);if(polygon.some(p=>p.x< -1e-7||p.y< -1e-7||p.x>1.0000001||p.y>1.0000001))fail('旋转区域不能超出产品图边界');
    if(z.zoneType==='logo'){
     logos++;

@@ -23,12 +23,14 @@ export function workspaceAuth(db,data,storage,{enabled=process.env.APP_MULTI_USE
  CREATE INDEX IF NOT EXISTS idx_TaskOwner_user ON TaskOwner(userId);`);
  if(!db.prepare('PRAGMA table_info(WorkspaceUser)').all().some(column=>column.name==='approvalStatus'))db.exec("ALTER TABLE WorkspaceUser ADD COLUMN approvalStatus TEXT NOT NULL DEFAULT 'APPROVED' CHECK(approvalStatus IN ('PENDING','APPROVED','REJECTED'))");
  if(!db.prepare('PRAGMA table_info(WorkspaceUser)').all().some(column=>column.name==='canEditProducts'))db.exec('ALTER TABLE WorkspaceUser ADD COLUMN canEditProducts INTEGER NOT NULL DEFAULT 0 CHECK(canEditProducts IN (0,1))');
- function createUser(username,password,role='USER',approvalStatus='APPROVED'){
+ const publicUser=row=>({id:row.id,username:row.username,role:row.role==='ADMIN'?'ADMIN':row.canEditProducts?'DESIGNER':'BUSINESS',disabled:!!row.disabled,approvalStatus:row.approvalStatus,canEditProducts:row.approvalStatus==='APPROVED'&&(row.role==='ADMIN'||!!row.canEditProducts)});
+ function createUser(username,password,role='BUSINESS',approvalStatus='APPROVED'){
+  if(!['ADMIN','BUSINESS','DESIGNER'].includes(role))fail('请选择业务员或设计师角色',400);
   if(typeof username!=='string'||! /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,39}$/.test(username))fail('账号需为 3–40 位字母、数字、点、横线或下划线',400);
   if(typeof password!=='string'||password.length<12||password.length>200)fail('密码需为 12–200 位',400);
   if(db.prepare('SELECT id FROM WorkspaceUser WHERE username=?').get(username))fail('账号已存在',409);
   const id=randomUUID(),salt=randomBytes(16).toString('hex');
-  db.prepare('INSERT INTO WorkspaceUser (id,username,role,salt,passwordHash,disabled,createdAt,approvalStatus) VALUES (?,?,?,?,?,0,?,?)').run(id,username,role,salt,scryptSync(password,salt,64).toString('hex'),new Date().toISOString(),approvalStatus);return {id,username,role,approvalStatus};
+  db.prepare('INSERT INTO WorkspaceUser (id,username,role,salt,passwordHash,disabled,createdAt,approvalStatus,canEditProducts) VALUES (?,?,?,?,?,0,?,?,?)').run(id,username,role==='ADMIN'?'ADMIN':'USER',salt,scryptSync(password,salt,64).toString('hex'),new Date().toISOString(),approvalStatus,Number(role==='DESIGNER'));return publicUser(db.prepare('SELECT * FROM WorkspaceUser WHERE id=?').get(id));
  }
  let admin=db.prepare("SELECT id FROM WorkspaceUser WHERE role='ADMIN' ORDER BY createdAt LIMIT 1").get();
  if(!admin){const password=randomBytes(18).toString('base64url');admin=createUser('admin',password,'ADMIN');writeFileSync(join(data,'workspace-admin.txt'),`管理员账号：admin\n密码：${password}\n首次登录后请修改密码并妥善保管。\n`,{flag:'wx',mode:0o600});}
@@ -36,7 +38,6 @@ export function workspaceAuth(db,data,storage,{enabled=process.env.APP_MULTI_USE
  // Existing private files belong to the administrator. Shared product references are checked separately.
  if(existsSync(storage.root))for(const key of readdirSync(storage.root))db.prepare('INSERT OR IGNORE INTO WorkspaceFileOwner VALUES (?,?)').run(key,admin.id);
  storage.onPut=key=>{const user=requestScope.getStore()?.user;if(!user)fail('缺少文件所属用户',401);db.prepare('INSERT INTO WorkspaceFileOwner VALUES (?,?)').run(key,user.id);};
- const publicUser=row=>({id:row.id,username:row.username,role:row.role,disabled:!!row.disabled,approvalStatus:row.approvalStatus,canEditProducts:!!row.canEditProducts});
  const token=req=>(req.headers.cookie||'').match(/(?:^|;\s*)workspace_session=([a-f0-9]{64})(?:;|$)/)?.[1];
  function actor(req){const value=token(req);if(!value)return null;const row=db.prepare("SELECT u.* FROM WorkspaceSession s JOIN WorkspaceUser u ON u.id=s.userId WHERE s.tokenHash=? AND s.expiresAt>? AND u.disabled=0 AND u.approvalStatus='APPROVED'").get(hash(value),Date.now());return row?publicUser(row):null;}
  function requireUser(req){const user=actor(req);if(!user)fail('请先登录',401);return user;}
@@ -53,7 +54,8 @@ export function workspaceAuth(db,data,storage,{enabled=process.env.APP_MULTI_USE
   const previous=registrations.get(key),entry=previous?.until>Date.now()?previous:{count:0,until:Date.now()+3600000};
   if(entry.count>=10)fail('注册申请过多，请一小时后再试',429);
   if(registrations.size>10000)registrations.clear();entry.count++;registrations.set(key,entry);
-  return createUser(input?.username,input?.password,'USER','PENDING');
+  if(!['BUSINESS','DESIGNER'].includes(input?.role))fail('请选择业务员或设计师角色',400);
+  return createUser(input?.username,input?.password,input.role,'PENDING');
  }
  function cookie(res,value,age){res.setHeader('Set-Cookie',`workspace_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${process.env.APP_PUBLIC_ORIGIN?.startsWith('https:')?'; Secure':''}`);}
  function login(req,res,input){
@@ -71,17 +73,17 @@ export function workspaceAuth(db,data,storage,{enabled=process.env.APP_MULTI_USE
   requireAdmin(actor);if(!['APPROVED','REJECTED'].includes(decision))fail('审核决定无效',400);
   const row=db.prepare('SELECT role,approvalStatus FROM WorkspaceUser WHERE id=?').get(id);if(!row)fail('账号不存在',404);
   if(row.role!=='USER'||row.approvalStatus!=='PENDING')fail('该账号不处于待审核状态，请刷新列表',409);
-  const result=db.prepare("UPDATE WorkspaceUser SET approvalStatus=?,canEditProducts=? WHERE id=? AND approvalStatus='PENDING'").run(decision,Number(decision==='APPROVED'),id);
+  const result=db.prepare("UPDATE WorkspaceUser SET approvalStatus=? WHERE id=? AND approvalStatus='PENDING'").run(decision,id);
   if(!result.changes)fail('该申请已被审核，请刷新列表',409);
   db.prepare('DELETE FROM WorkspaceSession WHERE userId=?').run(id);return {ok:true};
  }
  function updateUser(actor,id,input){
   requireAdmin(actor);const row=db.prepare('SELECT * FROM WorkspaceUser WHERE id=?').get(id);if(!row)fail('账号不存在',404);
   if(row.role==='ADMIN'&&input.disabled===true)fail('不能停用管理员',400);
-  if(input.canEditProducts!==undefined&&typeof input.canEditProducts!=='boolean')fail('产品图库权限格式不正确',400);
+  if(input.role!==undefined&&(row.role==='ADMIN'||!['BUSINESS','DESIGNER'].includes(input.role)))fail('只能为普通账号选择业务员或设计师角色',400);
   if(input.password!==undefined){if(typeof input.password!=='string'||input.password.length<12||input.password.length>200)fail('密码需为 12–200 位',400);const salt=randomBytes(16).toString('hex');db.prepare('UPDATE WorkspaceUser SET salt=?,passwordHash=? WHERE id=?').run(salt,scryptSync(input.password,salt,64).toString('hex'),id);}
   if(input.disabled!==undefined){if(typeof input.disabled!=='boolean')fail('账号状态格式不正确',400);db.prepare('UPDATE WorkspaceUser SET disabled=? WHERE id=?').run(Number(input.disabled),id);}
-  if(input.canEditProducts!==undefined)db.prepare('UPDATE WorkspaceUser SET canEditProducts=? WHERE id=?').run(Number(input.canEditProducts),id);
+  if(input.role!==undefined)db.prepare('UPDATE WorkspaceUser SET canEditProducts=? WHERE id=?').run(Number(input.role==='DESIGNER'),id);
   if(input.password!==undefined||input.disabled!==undefined)db.prepare('DELETE FROM WorkspaceSession WHERE userId=?').run(id);return {ok:true};
  }
  function guard(user,path,method){
@@ -101,7 +103,7 @@ export function workspaceAuth(db,data,storage,{enabled=process.env.APP_MULTI_USE
   requireAdmin(user);
  }
  return {actor,requireUser,requireAdmin,ownTask,ownFile,guard,login,logout,register,reviewUser,createUser,updateUser,
-  users:()=>db.prepare('SELECT id,username,role,disabled,approvalStatus,createdAt,canEditProducts FROM WorkspaceUser ORDER BY createdAt').all().map(row=>({...row,canEditProducts:!!row.canEditProducts})),
+  users:()=>db.prepare('SELECT id,username,role,disabled,approvalStatus,createdAt,canEditProducts FROM WorkspaceUser ORDER BY createdAt').all().map(row=>({...publicUser(row),createdAt:row.createdAt})),
   claimTask:(id,user)=>db.prepare('INSERT INTO TaskOwner VALUES (?,?)').run(id,user.id),
   visibleTasks:user=>db.prepare('SELECT taskId FROM TaskOwner WHERE userId=?').all(user.id).map(row=>row.taskId)};
 }

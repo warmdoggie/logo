@@ -79,7 +79,14 @@ export async function businessApi(req,res,{store,user,directory,enabled,send,pla
  const result=/^\/v1\/jobs\/([0-9a-f-]{36})\/result$/.exec(req.url);
  if(result&&uuid.test(result[1])&&req.method==='GET'){
   const job=await store.get(user,result[1]);if(!job||(job.status!=='SUCCEEDED'&&job.error_code!=='storage_pending'))fail(404,'result_not_ready');
-  const bytes=await readFile(join(directory,job.id+(job.params.batchId?'.png':'.webp')));
+  let bytes;
+  try{bytes=await readFile(join(directory,job.id+(job.params.batchId?'.png':'.webp')));}
+  catch(error){
+   if(error.code!=='ENOENT'||job.status!=='SUCCEEDED')throw error;
+   const descriptor=JSON.parse(await readFile(join(directory,job.id+'.storage.json'),'utf8'));
+   generationStorage??=(await import(appModule('logo-generation-storage.mjs'))).createGenerationStorage();
+   bytes=await generationStorage.read(descriptor);
+  }
   res.writeHead(200,{'Content-Type':job.params.batchId?'image/png':'image/webp','Content-Length':bytes.length,'Cache-Control':'no-store'});res.end(bytes);return true;
  }
  return false;

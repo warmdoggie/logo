@@ -68,8 +68,9 @@ test('the image worker preserves the product outside the print mask at original 
   const {mkdir}=await import('node:fs/promises');await mkdir(join(folder,'plans'));await writeFile(join(folder,'plans',hash+'.json'),plan);
   const original=join(folder,'download.original');await writeFile(original,generated);
   const id=randomUUID(),descriptor={original:'s7-logo/generations/v1/original.png',preview:'s7-logo/generations/v1/preview.webp'};
-  const path=await module.processScheduledImage({id,lease_token:randomUUID(),params:{batchId:randomUUID(),planHash:hash},file_path:original},{directory:folder,storage:{async publish(jobId,file){assert.equal(jobId,id);assert.equal((await sharp(await readFile(file)).metadata()).width,80);return descriptor;}}});
-  const {data:pixel,info}=await sharp(await readFile(path)).raw().toBuffer({resolveWithObject:true});
+  let publishedBytes;
+  const path=await module.processScheduledImage({id,lease_token:randomUUID(),params:{batchId:randomUUID(),planHash:hash},file_path:original},{directory:folder,storage:{async publish(jobId,file){assert.equal(jobId,id);publishedBytes=await readFile(file);assert.equal((await sharp(publishedBytes).metadata()).width,80);return descriptor;}}});
+  const {data:pixel,info}=await sharp(publishedBytes).raw().toBuffer({resolveWithObject:true});
   assert.equal(info.width,80);assert.equal(info.height,80);assert.deepEqual([...pixel.subarray(0,3)],[238,238,238]);
   const center=(35*80+35)*info.channels;assert.ok(pixel[center]>pixel[center+1]);
   assert.deepEqual(JSON.parse(await readFile(join(folder,id+'.storage.json'),'utf8')),descriptor);

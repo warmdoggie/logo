@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily storage retention at 03:40 China time
+
+[Timer]
+OnCalendar=*-*-* 03:40:00 Asia/Shanghai
+RandomizedDelaySec=600
+Persistent=true
+Unit=logo-storage-maintenance.service
+
+[Install]
+WantedBy=timers.target

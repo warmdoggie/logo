@@ -41,6 +41,17 @@ export async function renderTemplate(main,productId,helpers){
   main.querySelector('#zone-count').textContent=`${zones.filter(z=>z.zoneType==='logo'&&automationUI?.carrierType(z.id)!=='CARTON').length} 个产品区域 · ${zones.filter(z=>automationUI?.carrierType(z.id)==='CARTON').length} 个彩盒 · ${zones.filter(z=>z.zoneType==='no-logo').length} 个禁止区域`;
  }
  function refresh(){draw();automationUI?.render();}
+ function rotateSelected(rotation){
+  const z=zones.find(z=>z.id===selected);if(readonly||drag||!loaded||!z)return false;
+  const before=structuredClone(z),cx=z.x+z.width/2,cy=z.y+z.height/2,angle=(rotation-(z.rotation||0))*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+  const rotate=p=>{const x=(p.x-cx)*W,y=(p.y-cy)*H;return {x:cx+(x*c-y*s)/W,y:cy+(x*s+y*c)/H};};
+  let next={...z,shapeType:'ROTATED_RECT',rotation};
+  if(z.shapeType==='POLYGON'){const points=zonePoints(z).map(rotate);next={...z,...bounds(points),points,rotation};}
+  if(z.zoneType==='logo'){const anchor=rotate({x:z.defaultAnchorX,y:z.defaultAnchorY});next.defaultAnchorX=anchor.x;next.defaultAnchorY=anchor.y;}
+  if(!validRect(next)){error('旋转区域不能超出产品图边界');return false;}
+  if(automationUI?.transformed(z.id,before,next)===false)return false;
+  Object.assign(z,next);dirty();refresh();return true;
+ }
  function point(e){const b=canvas.getBoundingClientRect();return {x:clamp((e.clientX-b.left)/b.width,0,1),y:clamp((e.clientY-b.top)/b.height,0,1)};}
  function moveDelta(e,p){
   let dx=p.x-drag.start.x,dy=p.y-drag.start.y;
@@ -119,7 +130,7 @@ export async function renderTemplate(main,productId,helpers){
   if(!response.ok)throw Error('产品图加载失败');const width=Number(response.headers.get('X-Image-Width')),height=Number(response.headers.get('X-Image-Height'));if(!(width>0&&height>0))throw Error('产品图尺寸无法读取');
   const blob=await response.blob();if(active!==state||!canvas.isConnected)return;imageSize={width,height};previewUrl=URL.createObjectURL(blob);source.src=previewUrl;
  }).catch(error=>{if(error.name!=='AbortError')source.onerror();});
- automationUI=mountTemplateAutomation({main,canvas,readonly,reject:error,zones:()=>zones,selected:()=>selected,image:()=>({width:W,height:H}),dirty,refresh,deleteZone,copyZone,pasteZone,signal:imageController.signal,selectMode:()=>{setMode('select');draw();}},automationInitial);
+ automationUI=mountTemplateAutomation({main,canvas,readonly,reject:error,zones:()=>zones,selected:()=>selected,image:()=>({width:W,height:H}),dirty,refresh,rotateZone:rotateSelected,deleteZone,copyZone,pasteZone,signal:imageController.signal,selectMode:()=>{setMode('select');draw();}},automationInitial);
  setMode('select');refresh();if(restored)main.querySelector('#template-status').textContent='已恢复本机草稿 · 尚未发布';
 }
 

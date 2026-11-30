@@ -15,7 +15,7 @@ export function createGenerationStorage({client=createLogoStorageClients()}={}){
   },
   async publish(id,file){
    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id))throw Error('Invalid generation id');
-   const bytes=await readFile(file),preview=await sharp(bytes,{limitInputPixels:40000000}).resize({width:1200,height:1200,fit:'inside',withoutEnlargement:true}).webp({quality:84}).toBuffer();
+   const bytes=Buffer.isBuffer(file)?file:await readFile(file),preview=await sharp(bytes,{limitInputPixels:40000000}).resize({width:1200,height:1200,fit:'inside',withoutEnlargement:true}).webp({quality:84}).toBuffer();
    const remote=await client(true),descriptor={};
    for(const [name,content,extension] of [['original',bytes,'png'],['preview',preview,'webp']]){
     const digest=hash(content),key=prefix+id+'/'+digest+'.'+extension;
@@ -24,6 +24,16 @@ export function createGenerationStorage({client=createLogoStorageClients()}={}){
     descriptor[name]=key;
    }
    return descriptor;
+  },
+  async verify(descriptor){
+   if(!valid.test(descriptor?.original||'')||!valid.test(descriptor?.preview||''))throw Error('Invalid generation storage descriptor');
+   const remote=await client(true);await remote.head(descriptor.original);await remote.head(descriptor.preview);
+  },
+  async read(descriptor,preview=false){
+   if(!valid.test(descriptor?.original||'')||!valid.test(descriptor?.preview||''))throw Error('Invalid generation storage descriptor');
+   const key=preview?descriptor.preview:descriptor.original,bytes=(await (await client(true)).get(key)).content;
+   if(hash(bytes)!==key.split('/').at(-1).split('.')[0])throw Error('OSS image checksum mismatch');
+   return bytes;
   },
   async url(descriptor,preview=false){
    if(!valid.test(descriptor?.original||'')||!valid.test(descriptor?.preview||''))throw Error('Invalid generation storage descriptor');

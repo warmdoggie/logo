@@ -44,7 +44,7 @@ export function createScheduledGenerations({spaces,url,token,configPath,autoStar
    if(job.providerTaskId)remoteTasks[item.key]={taskId:job.providerTaskId,schedulerJobId:job.id};
    if(job.status==='SUCCEEDED'||job.localResult){
     if(!outputs.some(output=>output.schedulerJobId===job.id)||job.storage&&!storageReady){
-     const bytes=await request(user,'/v1/jobs/'+job.id+'/result',{binary:true});
+     const bytes=job.storage?undefined:await request(user,'/v1/jobs/'+job.id+'/result',{binary:true});
      const saved=await spaces.save(user,{recordId:job.id,taskId,kind:generation.kind==='multi-logo'?'多 Logo 印刷效果':generation.kind==='multi-product'?'多包材印刷效果':'AI上样',model:generation.model,images:[{label:item.label,bytes,...(job.storage?{storage:job.storage}:{})}]});
      const output={...item.output,version:item.version,dataUrl:saved.images[0].url,schedulerJobId:job.id};
      const same=old=>old.version===output.version&&old.productId===output.productId&&old.logoId===output.logoId;

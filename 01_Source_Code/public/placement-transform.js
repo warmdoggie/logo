@@ -1,5 +1,9 @@
 export function transformPlacement(box,before,after,image){
- const W=image.width,H=image.height,oldAngle=(before.rotation||0)*Math.PI/180,newAngle=(after.rotation||0)*Math.PI/180;
+ if(before.shapeType==='POLYGON'&&after.shapeType==='POLYGON'&&Math.abs((after.rotation||0)-(before.rotation||0))>1e-8){
+  const cx=before.x+before.width/2,cy=before.y+before.height/2,angle=((after.rotation||0)-(before.rotation||0))*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),x=(box.centerX-cx)*image.width,y=(box.centerY-cy)*image.height;
+  return {...box,centerX:cx+(x*c-y*s)/image.width,centerY:cy+(x*s+y*c)/image.height,rotation:((box.rotation+(after.rotation||0)-(before.rotation||0)+180)%360+360)%360-180};
+ }
+ const W=image.width,H=image.height,oldAngle=(before.shapeType==='POLYGON'?0:before.rotation||0)*Math.PI/180,newAngle=(after.shapeType==='POLYGON'?0:after.rotation||0)*Math.PI/180;
  const oldX=(before.x+before.width/2)*W,oldY=(before.y+before.height/2)*H;
  const dx=box.centerX*W-oldX,dy=box.centerY*H-oldY;
  const x=(dx*Math.cos(oldAngle)+dy*Math.sin(oldAngle))*after.width/before.width;

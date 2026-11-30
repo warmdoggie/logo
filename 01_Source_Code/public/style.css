@@ -3,18 +3,14 @@
 .s7-module main{max-width:none;margin:0;padding:0}
 .s7-module .s7-module-panel{border:0;border-radius:0;background:transparent}
 .s7-module .s7-module-panel>iframe{display:block;height:100dvh}
-.logo-library-upload{margin-bottom:22px}
 .category-fields{display:grid;gap:16px;margin-bottom:20px}
 .category-fields .field{margin:0;min-width:0}
 .category-fields input,.category-fields select{width:100%;min-width:0}
 .category-fields select:disabled,.category-fields input:disabled{background:#f5f7fb;color:var(--muted)}
-.logo-library-upload-row{display:flex;gap:12px;align-items:center}
-.logo-library-upload-row input{max-width:520px}
 .logo-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:18px}
 .logo-library-image{display:block;width:100%;height:190px;object-fit:contain;background-color:#f7f8fb;background-image:linear-gradient(45deg,#e8ebf1 25%,transparent 25%),linear-gradient(-45deg,#e8ebf1 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e8ebf1 75%),linear-gradient(-45deg,transparent 75%,#e8ebf1 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}
 .logo-library-actions{display:flex;gap:8px}
 .logo-library-actions .danger{color:#b52839;border-color:#f0c9cd}
-@media(max-width:520px){.logo-library-upload-row{align-items:stretch;flex-direction:column}.logo-library-upload-row .btn{width:100%}}
 .sidebar-handle{display:none}
 @media(min-width:851px){
  .sidebar{width:236px;padding:32px 20px;z-index:30;transform:translateX(-212px);transition:transform .22s ease,box-shadow .22s ease}

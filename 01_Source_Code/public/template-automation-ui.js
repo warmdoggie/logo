@@ -50,9 +50,10 @@ export function mountTemplateAutomation(ctx,initial){
  function render(){
   if(centersChanged){centersChanged=false;ctx.dirty();}
   const z=ctx.zones().find(z=>z.id===ctx.selected()),a=area(),p=preset(),orientation=drawing?drawingOrientation:p?.orientation;
+  const rotatingPlacement=frameSelected&&!!p,rotation=rotatingPlacement?p.box.rotation:z?.rotation||0;
   const type=carrierType(z?.id)||(/彩盒|纸盒|carton/i.test(z?.name||'')?'CARTON':'BODY');
   const processes=z?.zoneType==='logo'?`<fieldset ${readonly||drawing?'disabled':''}><h3>区域工艺</h3><label for="area-carrier-type">区域类型</label><select id="area-carrier-type">${['CAP','OTHER'].includes(type)?`<option value="${type}" selected>产品（${type==='CAP'?'盖子':'其他载体'}）</option>`:''}<option value="BODY" ${type==='BODY'?'selected':''}>产品</option><option value="CARTON" ${type==='CARTON'?'selected':''}>彩盒</option></select>${type==='CARTON'?'<p class="hint">彩盒不建议烫印，业务员知晓后可继续</p>':`<label class="checkbox-label"><input type="checkbox" id="area-foil" ${a?.foilProcesses.length?'checked':''}>允许烫印</label><p class="hint">统一应用于本图所有产品包材区域，允许烫金、烫银、烫玫瑰金和烫镭射</p>`}</fieldset>`:'';
-  panel.innerHTML=`<div class="panel-head"><h2>摆放设置 <span class="count">${a?.presets.length||0} 个位置</span></h2></div><div class="panel-body">${processes}<fieldset ${readonly?'disabled':''}><button type="button" class="btn" id="add-placement" ${z?.zoneType==='logo'&&(!a||a.presets.length<10)?'':'disabled'}>＋ 新增摆放位置</button><label for="auto-orientation">摆放方向</label><select id="auto-orientation" ${p||drawing?'':'disabled'}>${p&&!['horizontal','vertical'].includes(orientation)?`<option value="${orientation}" selected disabled>保持原有方向</option>`:''}<option value="horizontal" ${orientation==='horizontal'?'selected':''}>横排 →</option><option value="vertical" ${orientation==='vertical'?'selected':''}>竖排 ↓</option></select></fieldset><p class="hint">${drawing?'在图上拖出摆放框大小，中心与所属区域重合；按 Esc 取消。':z?.zoneType==='logo'?'点击框选择位置，拖动四角以中心缩放；中心与所属区域重合，移动区域可整体移动；按 Backspace 删除选中框；方向只改变 Logo 朝向。'+(a?.presets.length>1?'重叠时按 Shift 点击切换。':''):'先点击图中的产品或彩盒区域，再设置 Logo 摆放位置。'}</p></div>`;
+  panel.innerHTML=`<div class="panel-head"><h2>摆放设置 <span class="count">${a?.presets.length||0} 个位置</span></h2></div><div class="panel-body">${processes}<fieldset ${readonly?'disabled':''}><button type="button" class="btn" id="add-placement" ${z?.zoneType==='logo'&&(!a||a.presets.length<10)?'':'disabled'}>＋ 新增摆放位置</button><label for="auto-orientation">摆放方向</label><select id="auto-orientation" ${p||drawing?'':'disabled'}>${p&&!['horizontal','vertical'].includes(orientation)?`<option value="${orientation}" selected disabled>${orientation==='custom'?'自定义角度':'保持原有方向'}</option>`:''}<option value="horizontal" ${orientation==='horizontal'?'selected':''}>横排 →</option><option value="vertical" ${orientation==='vertical'?'selected':''}>竖排 ↓</option></select><label for="auto-rotation">${rotatingPlacement?'摆放':'区域'}旋转角度（°）</label><input id="auto-rotation" type="number" min="-180" max="180" step="any" value="${Math.round(rotation*10000)/10000}" ${!z||drawing?'disabled':''}><p class="hint">正数顺时针，负数逆时针；选中区域或摆放框后填写角度。</p></fieldset><p class="hint">${drawing?'在图上拖出摆放框大小，中心与所属区域重合；按 Esc 取消。':z?.zoneType==='logo'?'点击框选择位置，拖动四角以中心缩放；中心与所属区域重合，移动区域可整体移动；按 Backspace 删除选中框；方向只改变 Logo 朝向。'+(a?.presets.length>1?'重叠时按 Shift 点击切换。':''):'先点击图中的产品或彩盒区域，再设置 Logo 摆放位置。'}</p></div>`;
   panel.querySelector('#area-carrier-type')?.addEventListener('change',e=>{
    if(readonly||drawing||z?.zoneType!=='logo'||!['BODY','CARTON'].includes(e.target.value))return;
    try{classifyZone(z,e.target.value);change();render();}catch(e){ctx.reject(e);}
@@ -76,6 +77,16 @@ export function mountTemplateAutomation(ctx,initial){
    try{if(!area()){drawingBackup=structuredClone(config);classifyZone(z,/彩盒|纸盒|carton/i.test(z.name||'')?'CARTON':'BODY');}ctx.selectMode();drawingOrientation=['horizontal','vertical'].includes(preset()?.orientation)?preset().orientation:'horizontal';drawing=true;canvas.setAttribute('tabindex','0');canvas.focus();ctx.refresh();}catch(e){cancelDrawing();ctx.reject(e);}
   });
   panel.querySelector('#auto-orientation')?.addEventListener('change',e=>{if(readonly)return;if(drawing){drawingOrientation=e.target.value;draw();return;}if(!p)return;p.orientation=e.target.value;change();render();});
+  panel.querySelector('#auto-rotation')?.addEventListener('change',e=>{
+   if(readonly||drawing||!z)return;
+   const value=e.target.value,rotation=Number(value);
+   if(value.trim()===''||!Number.isFinite(rotation)||rotation< -180||rotation>180){ctx.reject('旋转角度必须在 -180° 到 180° 之间');render();return;}
+   if(rotatingPlacement){
+    const box={...p.box,rotation};
+    if(!valid(box)){ctx.reject('旋转后的摆放框需要位于当前区域内，且不能覆盖禁止区域');render();return;}
+    p.box=box;p.orientation='custom';change();render();
+   }else{ctx.rotateZone(rotation);render();}
+  });
   canvas.classList.toggle('placement-drawing',!!drawing);draw();
  }
  const point=e=>{const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};};

@@ -7,12 +7,13 @@ import sharp from 'sharp';
 import {createDemoServer} from './demo-server.mjs';
 import {userSpace} from './user-space.mjs';
 
-test('only the owning account receives a short signed OSS image redirect, while local copies remain readable',async()=>{
+test('only the owning account receives a short signed OSS image redirect, and cloud reads work without local copies',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'s7-private-oss-')),user={id:'alice'};
  let signingFails=false;
  const descriptor={original:'private-original',preview:'private-preview'},generationStorage={async url(value,preview){if(signingFails)throw Error('STS temporarily unavailable');assert.deepEqual(value,descriptor);return 'https://heci-002.oss-cn-heyuan.aliyuncs.com/'+(preview?'preview.webp':'original.png')+'?signed';}};
  const image=await sharp({create:{width:20,height:20,channels:4,background:'#000'}}).png().toBuffer();
- const spaces=userSpace(dir),task=await spaces.createTask(user,{title:'private'});
+ generationStorage.read=async()=>image;
+ const spaces=userSpace(dir,{storage:generationStorage}),task=await spaces.createTask(user,{title:'private'});
  const record=await spaces.save(user,{taskId:task.id,kind:'AI上样',images:[{label:'BLACK',bytes:image,storage:descriptor}]});
  const server=createDemoServer({spaceDir:dir,generationStorage,authenticate:async req=>({id:req.headers.cookie||'bob'})});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;

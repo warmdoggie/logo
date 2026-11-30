@@ -89,11 +89,23 @@ function client(request){
 }
 
 test('fine-processing replaces only the active Logo, retains its source and saves it for reuse',async()=>{
- const {c,logo,calls,saved,download}=client(async path=>Response.json(path.endsWith('/status')?{configured:true}:{dataUrl:'data:image/png;base64,refined',model:'gpt-image-2.5-flare'}));
+ const {c,logo,calls,saved,download}=client(async path=>Response.json(path.endsWith('/status')?{configured:true}:{dataUrl:'data:image/png;base64,refined',model:'gpt-image-2.5-flare',logoLibrary:{id:'library-gold',name:'客户－Gold－AI精细化.png'}}));
  await c.refineSelectedLogo();
  const request=calls.find(call=>call.input);assert.equal(request.path,'/api/ai-process-logo');assert.equal(request.input.targetColor,'original');assert.equal(request.input.preserveDetails,true);
+ assert.equal(request.input.logoName,'Gold.jpg');
  assert.equal(c.logoData,'refined');assert.equal(logo.logoImage,'refined');assert.equal(logo.sourceData,'original');assert.equal(logo.aiRefined,true);
  assert.equal(logo.logoAssetUrl,undefined);assert.equal(saved[0].aiRefined,true);assert.equal(c.logoSelectionBusy,false);
+ assert.equal(logo.libraryId,'library-gold');assert.equal(logo.name,'客户－Gold－AI精细化.png');assert.equal(logo.sourceName,'Gold.jpg');assert.equal(saved[0].libraryId,'library-gold');
+ await c.refineSelectedLogo();const repeated=calls.filter(call=>call.path==='/api/ai-process-logo').at(-1);
+ assert.equal(repeated.input.logoImage,'refined');assert.equal(repeated.input.originalLogoImage,'original');
+});
+
+test('多 Logo AI 精细化携带当前 Logo 名称和序号用于入库',async()=>{
+ const {c,calls}=client(async path=>Response.json(path.endsWith('/status')?{configured:true}:{dataUrl:'data:image/png;base64,refined'}));
+ c.taskLogos.unshift({id:'other',name:'Gold.jpg'});
+ await c.refineSelectedLogo();
+ const request=calls.find(call=>call.path==='/api/ai-process-logo');
+ assert.equal(request.input.logoName,'Gold.jpg');assert.equal(request.input.logoIndex,2);
 });
 
 test('failed fine-processing retains the current image and releases the controls',async()=>{
@@ -119,8 +131,9 @@ test('saved Logo metadata prevents a reused AI result from being locally flatten
 test('restoring a cached AI Logo into an empty page retains its refinement metadata',async()=>{
  const c=vm.createContext({schemeState:null,preparePlacementLogo,fetch:async()=>Response.json({dataUrl:'data:image/png;base64,refined'}),taskLogos:[],loadedTaskLogoId:null,selectedTaskLogoId:null,logoData:'',logoSourceData:'',logoImage:null,crypto:{randomUUID:()=> 'restored'},loadImage:async src=>({src}),useSavedLogoButton:{},clearSavedLogoButton:{},setSelectedLogoPreview(){},drawPreview(){},updateGenerateButton(){}});
  vm.runInContext(script.slice(script.indexOf('async function useSavedLogo('),script.indexOf('async function restoreSavedLogo(')),c);
- await c.useSavedLogo({data:'refined',sourceData:'source',name:'Metal.png',aiRefined:true});
+ await c.useSavedLogo({data:'refined',sourceData:'source',name:'Metal.png',aiRefined:true,libraryId:'metal-library',sourceName:'Original.png'});
  assert.equal(c.taskLogos.length,1);assert.equal(c.taskLogos[0].aiRefined,true);assert.equal(c.loadedTaskLogoId,c.taskLogos[0].id);assert.equal(c.selectedTaskLogoId,c.loadedTaskLogoId);
+ assert.equal(c.taskLogos[0].libraryId,'metal-library');assert.equal(c.taskLogos[0].sourceName,'Original.png');
 });
 
 test('Logo library migrates old assets and retains the AI flag through save, list and rename',()=>{

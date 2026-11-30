@@ -15,6 +15,17 @@ async function openServer(options={}){
   return {server,base:`http://127.0.0.1:${server.address().port}`};
 }
 
+test('独立任务页改名转交 Logo 库并保留会话和失败状态',async()=>{
+ const calls=[];
+ const {server,base}=await openServer({renameLogoInLibrary:async(req,id,name)=>{calls.push({cookie:req.headers.cookie,id,name});if(id==='missing')throw Object.assign(Error('Logo 不存在'),{status:404});return {id,name};}});
+ try{
+  const request=id=>fetch(base+'/api/logo-library/'+id,{method:'PATCH',headers:{'content-type':'application/json',cookie:'session=alice'},body:JSON.stringify({name:'客户自定义名称.png'})});
+  const response=await request('logo-one');assert.equal(response.status,200);assert.deepEqual(await response.json(),{id:'logo-one',name:'客户自定义名称.png'});
+  assert.deepEqual(calls[0],{cookie:'session=alice',id:'logo-one',name:'客户自定义名称.png'});
+  const failed=await request('missing');assert.equal(failed.status,404);assert.equal((await failed.json()).error,'Logo 不存在');
+ }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
+
 test('AI Logo network failures log only connection metadata while retaining the client error',async t=>{
  const entries=[];t.mock.method(console,'error',(...args)=>entries.push(args));
  const message='APIMart 提交生成请求网络连接失败（ECONNRESET），请检查网络或代理后重试';

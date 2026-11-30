@@ -16,11 +16,11 @@ import {rotationGestureMode,rotationHandleLocalPosition} from './rotation-handle
 import {createTaskDraft,normalizeTaskResult,restoredBaseProduct} from './task-draft.mjs';
 import {createGenerationWatcher,previewStatus,productGeneration} from './generation-client.mjs';
 import {downloadKey,syncDownloadSelection,selectedDownloadOutputs,generationVersionsForProduct} from './download-selection.mjs';
-import {saveDownloadFolder} from './download-folder.mjs';
+import {saveDownloadFolder,createDownloadLocation} from './download-folder.mjs';
 import {createPreviewImages,previewImageUrl} from './preview-images.mjs';
 import {createImagePreview} from './image-preview.mjs';
 import {copyScopedPreset,presetGroups,presetParameters} from './product-preset.mjs';
-import {bindLogoImageTransfer,visibleLogoBounds} from './logo-image-transfer.mjs';
+import {bindLogoImageTransfer,visibleLogoBounds,bindImageColorPicker} from './logo-image-transfer.mjs';
 import {preparePlacementLogo} from './placement-logo.mjs';
 import {fitDefaultPlacements,constrainLogoPlacement} from './s7-placement.js';
 
@@ -32,6 +32,7 @@ const selectAllSchemes=document.querySelector('#select-all-schemes');
 const resultMeta=document.querySelector('#result-meta');
 const downloadSelectedButton=document.querySelector('#download-selected');
 const downloadStatus=document.querySelector('#download-status');
+const openSavedFolderButton=document.querySelector('#open-saved-folder');
 const previewImages=createPreviewImages();let previewLoading=false,previewError='';
 const multiProductTabs=document.querySelector('#multi-product-tabs');
 const multiProductOutput=document.querySelector('#multi-product-output');
@@ -53,6 +54,11 @@ const useSavedLogoButton=document.querySelector('#use-saved-logo');
 const clearSavedLogoButton=document.querySelector('#clear-saved-logo');
 const selectedLogoPreview=document.querySelector('#selected-logo-preview');
 const selectedLogoThumbnail=document.querySelector('#selected-logo-thumbnail');
+const logoNameEditor=document.querySelector('#logo-name-editor');
+const logoLibraryNameInput=document.querySelector('#logo-library-name');
+const saveLogoNameButton=document.querySelector('#save-logo-name');
+const logoLibraryNameStatus=document.querySelector('#logo-library-name-status');
+let logoNameSaving=false;
 const aiRefineButton=document.querySelector('#ai-refine-logo');
 const processButton=document.querySelector('#process-logo');
 const undoPlacementButton=document.querySelector('#undo-placement');
@@ -167,6 +173,8 @@ const fetch=async(input,init)=>{
   setInterval(async()=>{if(!taskActive)return;try{const r=await nativeFetch(s7Path('/api/session'));const v=r.ok?await r.json():null;if(r.status===401||(r.ok&&v?.user?.id!==s7User.id))requireLogin();}catch{}},10000);
  }
 }
+const downloadLocation=createDownloadLocation(s7User?.id||'local');
+await downloadLocation.load();renderDownloadLocation();
 function setStatus(message,type=''){status.textContent=message;status.className=`status ${type}`;taskDraft?.schedule();notifyTask(type==='busy'?'生成中…':type==='error'?'操作失败':type==='success'?'已完成':'编辑中',type==='busy');}
 function fileData(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({dataUrl:String(reader.result),data:String(reader.result).split(',')[1]});reader.onerror=reject;reader.readAsDataURL(file);});}
 async function loadImage(dataUrl,trimTransparent=false){
@@ -585,7 +593,7 @@ function renderLogoLibrary(){
         const response=await fetch(useSnapshot?item.imageUrl+'?selection=1':logoLibraryPath(item.imageUrl),useSnapshot?{headers:{'X-S7-Task-Id':currentTaskId}}:undefined);if(!response.ok)throw Error('Logo 库图片读取失败');
         const logoAssetUrl=useSnapshot?response.headers.get('X-S7-Task-Asset'):null;if(useSnapshot&&!logoAssetUrl)throw Error('Logo 原图快照未保存，请重试');
         const loaded=await fileData(await response.blob());
-        await addTaskLogo({id:item.id,name:item.name.slice(0,120),logoImage:loaded.data,...(item.aiRefined?{aiRefined:true}:{}),...(useSnapshot?{logoAssetUrl}:{})});
+        await addTaskLogo({id:item.id,libraryId:item.id,name:item.name,sourceName:item.name,logoImage:loaded.data,...(item.aiRefined?{aiRefined:true}:{}),...(useSnapshot?{logoAssetUrl}:{})});
         if(!selectedMultiProductId||selectedMultiProductId===loadedMultiProductId)setStatus(`已选择 ${taskLogos.length} 个 Logo，可关闭选择框后调整预览。`,'success');
       }catch(error){setStatus(error.message,'error');}
       finally{delete logoLibraryList.dataset.loadingLogo;logoImportBusy=false;logoSelectionBusy=logoDecoding;renderLogoLibrary();renderProductLibrary();updateGenerateButton();}
@@ -601,7 +609,7 @@ function renderLogoLibrary(){
 async function openLogoLibrary(){
   logoLibraryPanel.hidden=!logoLibraryPanel.hidden;if(logoLibraryPanel.hidden)return;
   productLibraryPanel.hidden=true;if(logoLibraryList.dataset.items===undefined)logoLibraryList.textContent='正在读取 Logo 库…';
-  try{const response=await fetch(logoLibraryPath('/api/logo-library'));const payload=await response.json();if(!response.ok)throw Error(payload.error||'Logo 库读取失败');logoLibraryItems=payload;renderLogoLibrary();}
+  try{const response=await fetch(logoLibraryPath('/api/logo-library'));const payload=await response.json();if(!response.ok)throw Error(payload.error||'Logo 库读取失败');logoLibraryItems=payload;syncLogoLibraryNames(payload);renderLogoLibrary();}
   catch(error){delete logoLibraryList.dataset.items;logoLibraryList.innerHTML=`<p class="hint status error">${esc(error.message)}</p>`;}
 }
 
@@ -613,7 +621,7 @@ async function useSavedLogo(saved=loadSavedLogo(logoStorage)){
   const prepared=await preparePlacementLogo({logoImage:saved.data,sourceData:saved.sourceData,aiRefined:saved.aiRefined,localProcessed:saved.localProcessed},fetch);
   saved={...saved,data:prepared.logoImage,sourceData:prepared.sourceData};
   if(!taskLogos.some(logo=>logo.id===loadedTaskLogoId)){const id=crypto.randomUUID();taskLogos.push({id,name:saved.name,logoImage:saved.data,sourceData:saved.sourceData||'',aiRefined:saved.aiRefined===true});loadedTaskLogoId=id;selectedTaskLogoId=id;}
-  logoData=saved.data;logoSourceData=saved.sourceData||'';const dataUrl=`data:image/png;base64,${saved.data}`;logoImage=await loadImage(dataUrl,true);const logo=taskLogos.find(logo=>logo.id===loadedTaskLogoId);if(logo){logo.aiRefined=saved.aiRefined===true;logo.localProcessed=saved.localProcessed===true;logo.placementPrepared='crop-only';}useSavedLogoButton.hidden=false;clearSavedLogoButton.hidden=false;setSelectedLogoPreview(dataUrl,`已使用：${saved.name}`);if(schemeState)loadSchemeTargets();drawPreview();updateGenerateButton();
+  logoData=saved.data;logoSourceData=saved.sourceData||'';const dataUrl=`data:image/png;base64,${saved.data}`;logoImage=await loadImage(dataUrl,true);const logo=taskLogos.find(logo=>logo.id===loadedTaskLogoId);if(logo){logo.name=saved.name;logo.libraryId=saved.libraryId||null;logo.sourceName=saved.sourceName||saved.name;logo.aiRefined=saved.aiRefined===true;logo.localProcessed=saved.localProcessed===true;logo.placementPrepared='crop-only';}useSavedLogoButton.hidden=false;clearSavedLogoButton.hidden=false;setSelectedLogoPreview(dataUrl,`已使用：${saved.name}`);if(schemeState)loadSchemeTargets();drawPreview();updateGenerateButton();
 }
 
 async function restoreSavedLogo(){
@@ -713,7 +721,10 @@ function updateDownloadSelection(){
  if(downloadSelectionReady&&next!==downloadSelection){downloadSelection=next;taskDraft?.schedule();}
  const count=selectedDownloadOutputs(downloadSelection,outputs).length;
  downloadSelectedButton.disabled=downloadingSelected||!count;
- downloadSelectedButton.textContent=downloadingSelected?'正在保存…':'下载到文件夹';downloadSelectedButton.title=`已选择 ${count} 张图片（包含此客户任务所有产品和 Logo），选择保存位置后创建客户文件夹`;
+ downloadSelectedButton.textContent=downloadingSelected?'正在保存…':'下载到文件夹';downloadSelectedButton.title=`已选择 ${count} 张图片（包含此客户任务所有产品和 Logo），选择原保存位置可继续存入同名客户文件夹，重名图片自动加序号`;
+}
+function renderDownloadLocation(){
+ openSavedFolderButton.disabled=!downloadLocation.label;
 }
 downloadSelectedButton.onclick=async()=>{
  const announce=(text,kind)=>{downloadStatus.textContent=text;downloadStatus.hidden=false;downloadStatus.dataset.error=String(kind==='error');};
@@ -721,8 +732,8 @@ downloadSelectedButton.onclick=async()=>{
  if(typeof window.showDirectoryPicker!=='function'){announce('当前浏览器不支持保存文件夹，请用最新版 Chrome 或 Edge 打开后下载。','error');return;}
  downloadingSelected=true;updateDownloadSelection();
  try{
-  announce('请选择保存位置，将自动创建客户文件夹。');
-  const parent=await window.showDirectoryPicker({mode:'readwrite',id:'customer-task-images',startIn:'downloads'});
+  announce('请选择原保存位置，将继续存入同名客户文件夹；没有时自动创建，重名图片加序号保留。');
+  const parent=await downloadLocation.pickSaveDirectory();
   await taskDraft?.flush();
   let files,folderName='任务图片';
   if(currentTaskId&&s7User){
@@ -737,9 +748,19 @@ downloadSelectedButton.onclick=async()=>{
    }
   }
   const saved=await saveDownloadFolder(parent,folderName,files,{request:currentTaskId&&s7User?fetch:nativeFetch,onProgress:(done,total)=>announce(`正在保存图片 ${done}/${total}…`)});
-  announce(`已保存 ${saved.count} 张图片到文件夹“${saved.name}”。`);
+  const remembered=await downloadLocation.remember(parent,saved.directory);renderDownloadLocation();
+  announce(`已保存 ${saved.count} 张图片到文件夹“${saved.name}”。${remembered?'':'浏览器未能记住位置，当前页面仍可定位，关闭后需重新选择。'}`);
  }catch(error){if(error.name==='AbortError')announce('已取消选择保存位置。');else announce(error.message||'图片保存失败','error');}
  finally{downloadingSelected=false;updateDownloadSelection();}
+};
+openSavedFolderButton.onclick=async()=>{
+ openSavedFolderButton.disabled=true;
+ try{
+  const [image]=await downloadLocation.locate();
+  if(image){const file=await image.getFile();await openImagePreview(image.name,(await fileData(file)).dataUrl);}
+ }
+ catch(error){if(error.name!=='AbortError'){downloadStatus.textContent='无法定位原文件夹，它可能已移动或删除。请在下次下载时重新选择保存位置。';downloadStatus.hidden=false;downloadStatus.dataset.error='true';}}
+ finally{openSavedFolderButton.disabled=false;}
 };
 function updateSchemeSelection(selection,version,output,switching){
  const download=output&&{...output,productId:output.productId||loadedMultiProductId||''};
@@ -1277,25 +1298,92 @@ for(const group of ['product','carton']){
 originalColorInput.oninput=()=>{const selectedRow=[...targets.children].find(row=>row.dataset.targetId===selectedTargetId);if(!selectedRow)return;const color=readHexColor(originalColorInput,originalColorValue);if(!color)return;selectedRow.dataset.logoColor=color;selectedRow.dataset.keepOriginal='false';drawPreview();};
 document.querySelector('#keep-original-colors').onchange=event=>{const row=[...targets.children].find(row=>row.dataset.targetId===selectedTargetId);if(!row)return;row.dataset.keepOriginal=String(event.target.checked);refreshTargetSelection();drawPreview();};
 autoContrastInput.onchange=()=>{const selectedRow=[...targets.children].find(row=>row.dataset.targetId===selectedTargetId);if(!selectedRow)return;selectedRow.dataset.autoContrast=String(autoContrastInput.checked);drawPreview();};
+function renderLogoNameEditor(){
+  const logo=taskLogos.find(logo=>logo.id===loadedTaskLogoId);
+  logoNameEditor.hidden=!logo;
+  const key=JSON.stringify([logo?.id,logo?.libraryId,logo?.name]);
+  if(logoLibraryNameInput.dataset.logo!==key){
+    logoLibraryNameInput.dataset.logo=key;logoLibraryNameInput.value=logo?.name||'';
+    logoLibraryNameStatus.textContent=logo?.libraryId?'修改后点击“保存名称”，同步更新 Logo 库。':'可直接修改名称；点击“保存名称”将当前 Logo 存入库。';
+    logoLibraryNameStatus.dataset.error='false';
+  }
+  const disabled=!logo||logoNameSaving||logoSelectionBusy||generationBusy||generationSubmitting||multiPackageBusy||copyingProductPreset;
+  logoLibraryNameInput.disabled=disabled;saveLogoNameButton.disabled=disabled||Boolean(logo?.libraryId&&logoLibraryNameInput.value.trim()===logo.name);
+  saveLogoNameButton.textContent=logoNameSaving?'保存中…':'保存名称';
+}
+function syncLogoLibraryNames(items){
+  let changed=false;
+  for(const logo of taskLogos){
+    const item=items.find(item=>item.id===(logo.libraryId||logo.id));if(!item)continue;
+    if(!logo.sourceName||logo.libraryId!==item.id||logo.name!==item.name)changed=true;
+    logo.sourceName||=logo.name;logo.libraryId=item.id;logo.name=item.name;
+  }
+  const cached=loadSavedLogo(logoStorage),item=items.find(item=>item.id===cached?.libraryId);
+  if(item&&cached.name!==item.name)saveLogo(logoStorage,{...cached,name:item.name});
+  const current=taskLogos.find(logo=>logo.id===loadedTaskLogoId);
+  if(current?.libraryId)document.querySelector('#logo-name').textContent=current.name;
+  renderLogoNameEditor();renderMultiProductResults();if(changed)taskDraft?.schedule();
+}
+async function restoreLogoLibraryLinks(){
+  if(!currentTaskId||!s7User||!taskLogos.some(logo=>!logo.libraryId&&(logo.localProcessed||logo.aiRefined)))return;
+  logoLibraryNameStatus.textContent='正在恢复旧 Logo 的库关联…';
+  const response=await fetch(`/api/my-space/tasks/${currentTaskId}/logo-library-links`,{method:'POST'});
+  const payload=await response.json();if(!response.ok)throw Error(payload.error||'旧 Logo 库关联恢复失败');
+  let changed=false;
+  for(const link of payload.links){
+    const logo=taskLogos.find(logo=>logo.id===link.logoId&&!logo.libraryId);if(!logo)continue;
+    logo.sourceName||=logo.name;logo.libraryId=link.libraryId;logo.name=link.name;changed=true;
+  }
+  renderLogoNameEditor();
+  const current=taskLogos.find(logo=>logo.id===loadedTaskLogoId);
+  if(current?.libraryId)document.querySelector('#logo-name').textContent=current.name;
+  else if(current?.localProcessed||current?.aiRefined)logoLibraryNameStatus.textContent='未找到可确定的库记录；保存名称会将当前图片存为新的 Logo。';
+  if(changed){renderMultiProductResults();taskDraft?.schedule();}
+}
+logoLibraryNameInput.oninput=renderLogoNameEditor;
+logoLibraryNameInput.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();saveLogoNameButton.onclick();}};
+saveLogoNameButton.onclick=async()=>{
+  const logo=taskLogos.find(logo=>logo.id===loadedTaskLogoId),name=logoLibraryNameInput.value.trim();
+  if(!logo||logoNameSaving||logoSelectionBusy||generationBusy||generationSubmitting||multiPackageBusy||copyingProductPreset)return;
+  if(!name||name.length>120){logoLibraryNameStatus.textContent='Logo 名称需为 1–120 个字。';logoLibraryNameStatus.dataset.error='true';return;}
+  if(logo.libraryId&&name===logo.name)return;
+  let libraryId=logo.libraryId,savedToLibrary=false;
+  logoNameSaving=true;logoSelectionBusy=true;updateGenerateButton();
+  try{
+    const response=libraryId
+      ?await fetch(logoLibraryPath(`/api/logo-library/${encodeURIComponent(libraryId)}`),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({name})})
+      :await fetch('/api/save-logo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({taskId:currentTaskId,logoImage:logo.logoImage,logoAssetUrl:logo.logoAssetUrl,name,aiRefined:Boolean(logo.aiRefined)})});
+    const saved=await response.json();if(!response.ok)throw Error(saved.error||'名称保存失败，请重试');
+    savedToLibrary=true;
+    if(!libraryId){libraryId=saved.id;logo.libraryId=libraryId;logoLibraryItems.push(saved);}
+    for(const item of taskLogos)if(item.libraryId===libraryId){item.sourceName||=item.name;item.name=saved.name;}
+    for(const item of logoLibraryItems)if(item.id===libraryId)item.name=saved.name;
+    const cached=loadSavedLogo(logoStorage);if(cached?.libraryId===libraryId)saveLogo(logoStorage,{...cached,name:saved.name});
+    if(loadedTaskLogoId===logo.id)document.querySelector('#logo-name').textContent=logo.name;
+    renderLogoLibrary();renderMultiProductResults();renderLogoNameEditor();taskDraft?.schedule();await taskDraft?.flush();
+    if(loadedTaskLogoId===logo.id)logoLibraryNameStatus.textContent='名称已同步到 Logo 库。';
+  }catch(error){if(loadedTaskLogoId===logo.id){logoLibraryNameStatus.textContent=(savedToLibrary?'Logo 库名称已更新，任务保存失败：':'')+error.message;logoLibraryNameStatus.dataset.error='true';}}
+  finally{logoNameSaving=false;logoSelectionBusy=logoDecoding||logoImportBusy;updateGenerateButton();}
+};
 async function processSelectedLogo(){
   if(localLogoBusy||logoSelectionBusy||generationBusy||generationSubmitting||multiPackageBusy||copyingProductPreset||!logoData)return;
   const id=loadedTaskLogoId,source=logoData,logo=taskLogos.find(logo=>logo.id===id);
   localLogoBusy=true;logoSelectionBusy=true;updateGenerateButton();renderLogoLibrary();renderProductLibrary();
   setStatus('正在处理当前 Logo，去除背景…','busy');
   try{
-    const response=await fetch('/api/process-logo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({logoImage:logoSourceData||source,targetColor:'original'})});
+    const response=await fetch('/api/process-logo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({logoImage:logoSourceData||source,targetColor:'original',logoName:logo?.sourceName||logo?.name,logoIndex:taskLogos.length>1?taskLogos.indexOf(logo)+1:undefined})});
     const payload=await response.json();if(!response.ok)throw Error(payload.error||'Logo 处理失败');
     if(typeof payload.dataUrl!=='string'||!payload.dataUrl.startsWith('data:image/png;base64,'))throw Error('未返回有效透明 PNG');
     const image=await loadImage(payload.dataUrl,true);
     if(loadedTaskLogoId!==id||logoData!==source)throw Error('当前 Logo 已变化，请重新处理。');
     logoSourceData=logoSourceData||source;logoData=payload.dataUrl.split(',')[1];logoImage=image;
-    const name=`${(logo?.name||'Logo').replace(/\.[^.]+$/,'')}（透明底）.png`;
-    if(logo){logo.localProcessed=true;logo.aiRefined=false;logo.placementPrepared='crop-only';logo.name=name;}
+    const name=payload.logoLibrary?.name||payload.logoName||`${(logo?.sourceName||logo?.name||'Logo').replace(/\.[^.]+$/,'')}（透明底）.png`;
+    if(logo){logo.sourceName||=logo.name;logo.libraryId=payload.logoLibrary?.id||null;logo.localProcessed=true;logo.aiRefined=false;logo.placementPrepared='crop-only';logo.name=name;}
     setSelectedLogoPreview(payload.dataUrl,name);if(schemeState)loadSchemeTargets();drawPreview();queueSchemeCards();
-    saveLogo(logoStorage,{data:logoData,name,sourceData:logoSourceData,localProcessed:true});
+    saveLogo(logoStorage,{data:logoData,name,sourceData:logoSourceData,localProcessed:true,libraryId:logo?.libraryId,sourceName:logo?.sourceName});
     useSavedLogoButton.hidden=false;clearSavedLogoButton.hidden=false;
     taskDraft?.schedule();await taskDraft?.flush();
-    setStatus(payload.logoLibraryError?'Logo 处理完成，已应用到当前任务；Logo 库保存失败。':'Logo 处理完成，已应用透明底，可生成方案。','success');
+    setStatus(payload.logoLibraryError?`Logo 处理完成，已应用到当前任务；${payload.logoLibraryError}`:'Logo 处理完成，原图和透明底已保存到 Logo 库，可生成方案。',payload.logoLibraryError?'error':'success');
   }catch(error){setStatus(error.message||'Logo 处理失败，请重试','error');}
   finally{localLogoBusy=false;logoSelectionBusy=logoDecoding||logoImportBusy;updateGenerateButton();renderLogoLibrary();renderProductLibrary();renderMultiProductResults();}
 }
@@ -1310,7 +1398,7 @@ async function refineSelectedLogo(){
   try{
     const ready=await fetch('/api/ai-logo/status'),provider=await ready.json();
     if(!ready.ok||!provider.configured)throw Error('尚未配置可用的 AI 图片接口，请检查原有 APIMart 设置。');
-    const response=await fetch('/api/ai-process-logo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({logoImage:logo?.aiRefined?source:logoSourceData||source,targetColor:'original',preserveDetails:true})});
+    const response=await fetch('/api/ai-process-logo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({logoImage:logo?.aiRefined?source:logoSourceData||source,originalLogoImage:logoSourceData||source,targetColor:'original',preserveDetails:true,logoName:logo?.sourceName||logo?.name,logoIndex:taskLogos.length>1?taskLogos.indexOf(logo)+1:undefined})});
     const payload=await response.json();if(!response.ok)throw Error(payload.error||'AI 精细化处理失败');
     if(typeof payload.dataUrl!=='string'||!payload.dataUrl.startsWith('data:image/png;base64,'))throw Error('AI 未返回有效透明 PNG');
     const prepared=await preparePlacementLogo({logoImage:payload.dataUrl.split(',')[1],aiRefined:true},fetch);
@@ -1318,14 +1406,14 @@ async function refineSelectedLogo(){
     const image=await loadImage(payload.dataUrl,true);
     if(loadedTaskLogoId!==id||logoData!==source)throw Error('当前 Logo 已变化，未替换新选中的图片；处理结果可从 Logo 库获取。');
     logoSourceData=logoSourceData||source;logoData=payload.dataUrl.split(',')[1];logoImage=image;
-    const name=`${(logo?.name||'Logo').replace(/\.[^.]+$/,'')}（AI精细化）.png`;
-    if(logo){logo.aiRefined=true;logo.placementPrepared='crop-only';logo.name=name;}
+    const name=payload.logoLibrary?.name||payload.logoName||`${(logo?.sourceName||logo?.name||'Logo').replace(/\.[^.]+$/,'')}（AI精细化）.png`;
+    if(logo){logo.sourceName||=logo.name;logo.libraryId=payload.logoLibrary?.id||null;logo.aiRefined=true;logo.placementPrepared='crop-only';logo.name=name;}
     setSelectedLogoPreview(payload.dataUrl,name);if(schemeState)loadSchemeTargets();drawPreview();queueSchemeCards();
-    saveLogo(logoStorage,{data:logoData,name,sourceData:logoSourceData,aiRefined:true});
+    saveLogo(logoStorage,{data:logoData,name,sourceData:logoSourceData,aiRefined:true,libraryId:logo?.libraryId,sourceName:logo?.sourceName});
     useSavedLogoButton.hidden=false;clearSavedLogoButton.hidden=false;
     taskDraft?.schedule();await taskDraft?.flush();
-    aiRefineStatus.textContent=payload.logoLibraryError?'处理完成，已应用到当前任务。Logo 库保存失败，可先下载透明 PNG。':'处理完成，已应用到当前 Logo。请核对文字和细节，可下载透明 PNG。';
-    setStatus(aiRefineStatus.textContent,'success');
+    aiRefineStatus.textContent=payload.logoLibraryError?`处理完成，已应用到当前任务。${payload.logoLibraryError}`:'处理完成，原图和透明底已保存到 Logo 库。请核对文字和细节，可下载透明 PNG。';
+    setStatus(aiRefineStatus.textContent,payload.logoLibraryError?'error':'success');
   }catch(error){aiRefineStatus.textContent=error.message||'AI 精细化处理失败，请重试';aiRefineStatus.className='hint provider-missing';setStatus(aiRefineStatus.textContent,'error');}
   finally{aiLogoBusy=false;logoSelectionBusy=logoDecoding||logoImportBusy;updateGenerateButton();renderLogoLibrary();renderProductLibrary();renderMultiProductResults();}
 }
@@ -1343,6 +1431,7 @@ document.querySelector('#logo-image').onchange=async event=>{
   try{await importLogoFiles([...event.target.files]);}finally{event.target.value='';}
 };
 bindLogoImageTransfer({dropzone:document.querySelector('#logo-dropzone'),onFiles:importLogoFiles});
+bindImageColorPicker(document.querySelector('#custom-colors'));
 
 useSavedLogoButton.onclick=async()=>{try{await useSavedLogo();setStatus('已使用保存的透明 Logo，无需重新生成。','success');}catch(error){setStatus(error.message,'error');}};
 clearSavedLogoButton.onclick=()=>{clearSavedLogo(logoStorage);useSavedLogoButton.hidden=true;clearSavedLogoButton.hidden=true;setStatus('已清除保存的透明 Logo；当前页面中的 Logo 仍可继续使用。','success');};
@@ -1432,6 +1521,7 @@ for(const input of document.querySelectorAll('[data-foil-region]'))input.onchang
 
 let generationBusy=false,generationSubmitting=false;
 function updateGenerateButton(){
+ renderLogoNameEditor();
  updatePlacementUndo();
  const currentLogo=taskLogos.find(logo=>logo.id===loadedTaskLogoId);
  processButton.disabled=!logoData||localLogoBusy||logoSelectionBusy||generationSubmitting||generationBusy||multiPackageBusy||copyingProductPreset;
@@ -1736,3 +1826,7 @@ const restoredLogoView=multiLogoViews.get(selectedTaskLogoId);
 if(restoredLogoView?.schemeState){schemeState=structuredClone(restoredLogoView.schemeState);activeScheme=restoredLogoView.activeScheme||'ORIGINAL';placementScope=restoredLogoView.placementScope||'shared';selectedTargetId=restoredLogoView.selectedTargetId;savedSignatures={...restoredLogoView.savedSignatures};document.querySelector('#preview-version').value=activeScheme;loadSchemeTargets();}
 if(multiLogoJob)restoreMultiLogoGeneration(multiLogoJob);
 downloadSelectionReady=true;updateDownloadSelection();queueSchemeCards();
+if(taskLogos.length){
+  try{const response=await fetch(logoLibraryPath('/api/logo-library'));const items=await response.json();if(!response.ok)throw Error(items.error||'Logo 库名称读取失败');logoLibraryItems=items;syncLogoLibraryNames(items);await restoreLogoLibraryLinks();}
+  catch(error){renderLogoNameEditor();logoLibraryNameStatus.textContent=`暂未核实 Logo 库名称：${error.message}`;logoLibraryNameStatus.dataset.error='true';}
+}
