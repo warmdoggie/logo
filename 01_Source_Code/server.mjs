@@ -139,6 +139,20 @@ export const server=http.createServer((req,res)=>requestScope.run({},async()=>{
   const requestOrigin=`${forwardedProto==='https'?'https':'http'}://${req.headers.host}`;
   if(req.method!=='GET'&&req.headers.origin&&req.headers.origin!==requestOrigin)bad('不允许跨站提交',403);
   const url=new URL(req.url,`http://${req.headers.host}`), path=url.pathname;
+  if(path==='/approval-workbench'||path.startsWith('/approval-workbench/')){
+   if(req.method!=='GET'&&req.method!=='HEAD')bad('不支持此请求',405);
+   if(path==='/approval-workbench'){res.writeHead(302,{Location:'/approval-workbench/'});return res.end();}
+   const relative=path.slice('/approval-workbench/'.length)||'index.html';
+   if(!/^[a-zA-Z0-9_./-]+$/.test(relative)||relative.split('/').includes('..'))bad('文件路径无效',400);
+   const file=join(root,'approval-workbench',relative);
+   if(!existsSync(file))bad('文件不存在',404);
+   const ext=relative.slice(relative.lastIndexOf('.')).toLowerCase();
+   const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.pdf':'application/pdf','.wasm':'application/wasm','.gz':'application/gzip','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg','.woff2':'font/woff2'};
+   res.setHeader('Content-Type',types[ext]||'application/octet-stream');
+   res.setHeader('Content-Security-Policy',"default-src 'self' blob: data:; script-src 'self' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'");
+   if(req.method==='HEAD')return res.end();
+   return res.end(readFileSync(file));
+  }
   if(path==='/logo-cleanup'||path.startsWith('/logo-cleanup/')){
    if(path==='/logo-cleanup'){res.writeHead(302,{Location:'/logo-cleanup/'});return res.end();}
    const originalUrl=req.url;req.url=req.url.replace(/^\/logo-cleanup/,'');

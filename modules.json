@@ -18,6 +18,15 @@
       "localUrl": "http://127.0.0.1:3210/#/modules/logo-cleanup",
       "isolated": false,
       "notes": "本地 OCR 定位占位字，复用 APIMart 局部修补；批次和图片按工作区用户隔离。"
+    },
+    {
+      "id": "approval-workbench",
+      "name": "文件审批工作台",
+      "source": "01_Source_Code/approval-workbench",
+      "startScript": "start-workspace.ps1",
+      "localUrl": "http://127.0.0.1:3210/#/modules/approval-workbench",
+      "isolated": true,
+      "notes": "保留 V17 独立审批流程；数据存于浏览器 IndexedDB，不写入 Logo 项目数据库。"
     }
   ]
 }

@@ -1,0 +1,3 @@
+Mozilla PDF.js 6.5.438
+Static browser build and rendering assets from pdfjs-dist@6.5.438.
+https://www.npmjs.com/package/pdfjs-dist/v/6.5.438

@@ -16,6 +16,7 @@ const canEditProducts=!workspaceAccount||workspaceAccount.role==='ADMIN'||worksp
 const main=document.querySelector('#main');
 let s7ModulePanel=null;
 function setS7ModuleActive(active){main.hidden=active;if(s7ModulePanel){s7ModulePanel.hidden=!active;s7ModulePanel.querySelector('iframe').contentWindow?.postMessage({type:'s7-module-visibility',active},location.origin);}}
+function renderApprovalModule(){main.innerHTML='<section class="panel s7-module-panel"><iframe src="/approval-workbench/" title="文件审批工作台" width="100%" height="900" frameborder="0"></iframe></section>';}
 function renderCleanupModule(){main.innerHTML='<section class="panel s7-module-panel"><iframe src="/logo-cleanup/" title="批量去除 Logo 占位字" width="100%" height="900" frameborder="0"></iframe></section>';}
 async function renderS7Module(){
  if(s7ModulePanel&&s7ModulePanel.hidden&&workspaceAccount){
@@ -28,7 +29,7 @@ async function renderS7Module(){
  }
  if(!s7ModulePanel){s7ModulePanel=document.createElement('section');s7ModulePanel.id='s7-module-panel';s7ModulePanel.className='panel s7-module-panel';s7ModulePanel.innerHTML='<iframe src="/s7/" title="Logo 上样" width="100%" height="900" frameborder="0"></iframe>';s7ModulePanel.querySelector('iframe').onload=()=>setS7ModuleActive(!s7ModulePanel.hidden);main.after(s7ModulePanel);}setS7ModuleActive(true);
 }
-function renderS7IfRequested(){const path=(location.hash.slice(1)||'/tasks').split('?')[0],isS7=path==='/modules/s7-logo-stability',isCleanup=path==='/modules/logo-cleanup';if(isS7||isCleanup){leaveTaskStats();rememberProductView();}if(!isS7)setS7ModuleActive(false);document.body.classList.toggle('s7-module',isS7||isCleanup);if(!isS7&&!isCleanup)return false;document.querySelectorAll('[data-nav]').forEach(a=>a.classList.toggle('active',a.dataset.module===(isCleanup?'logo-cleanup':'s7-logo-stability')));document.querySelector('#breadcrumb').textContent=isCleanup?'批量去除 Logo 占位字':'Logo 上样';if(isCleanup)renderCleanupModule();else renderS7Module();return true;}
+function renderS7IfRequested(){const path=(location.hash.slice(1)||'/tasks').split('?')[0],isS7=path==='/modules/s7-logo-stability',isCleanup=path==='/modules/logo-cleanup',isApproval=path==='/modules/approval-workbench';if(isS7||isCleanup||isApproval){leaveTaskStats();rememberProductView();}if(!isS7)setS7ModuleActive(false);document.body.classList.toggle('s7-module',isS7||isCleanup||isApproval);if(!isS7&&!isCleanup&&!isApproval)return false;document.querySelectorAll('[data-nav]').forEach(a=>a.classList.toggle('active',a.dataset.module===(isApproval?'approval-workbench':isCleanup?'logo-cleanup':'s7-logo-stability')));document.querySelector('#breadcrumb').textContent=isApproval?'文件审批':isCleanup?'批量去除 Logo 占位字':'Logo 上样';if(isApproval)renderApprovalModule();else if(isCleanup)renderCleanupModule();else renderS7Module();return true;}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=v=>new Date(v).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 const image=p=>`/files/${encodeURIComponent(p)}`;

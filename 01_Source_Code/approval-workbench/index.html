@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="客户稿法规审核、业务确认采购数量、设计制稿封版和采购交付。">
+  <title>文件审批工作台</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body><main>
+<section id="design-file-approval-workbench" aria-label="文件审批工作台">
+  <header class="aw-head">
+    <div><span class="aw-department">设计部 · 文件交付</span><h1>文件审批工作台</h1></div>
+    <label>演示身份
+      <select id="aw-role"></select>
+    </label>
+  </header>
+  <div class="aw-bar">
+    <nav id="aw-filters" class="aw-filters" aria-label="审批视图"></nav>
+    <div class="aw-tools">
+      <label class="visually-hidden" for="aw-search">搜索客户名、销售单号或业务员</label>
+      <input id="aw-search" type="search" placeholder="搜索客户名、销售单号或业务员">
+      <div class="aw-order-actions">
+        <button id="aw-start" class="aw-primary cursor-interaction" type="button" data-action="start" hidden>发起审批</button>
+        <button id="aw-pause" class="aw-pause" type="button" hidden>暂停该订单</button>
+      </div>
+    </div>
+  </div>
+  <p id="aw-feedback" class="aw-feedback" role="status"></p>
+  <form id="aw-form" class="aw-form" hidden></form>
+  <div class="aw-main">
+    <section class="aw-list" aria-label="审批列表">
+      <div class="aw-list-head"><span>客户名 / 销售单 / 业务员</span><span>版本 / 状态</span></div>
+      <div id="aw-list" class="aw-list-body"></div>
+    </section>
+    <section class="aw-detail" id="aw-detail" aria-label="审批详情"></section>
+  </div>
+  <footer class="aw-footer">试用版 · 审批记录和上传附件保存在当前浏览器。生产文件按团队约定存入内部共享盘。</footer>
+  <dialog id="aw-viewer" aria-labelledby="aw-preview-title">
+    <div class="aw-preview-frame">
+      <header>
+        <h2 id="aw-preview-title">附件预览</h2>
+        <div class="aw-preview-actions">
+          <a id="aw-preview-download" download>下载原文件</a>
+          <button type="button" id="aw-preview-fullscreen">全屏</button>
+          <form method="dialog"><button type="submit" aria-label="关闭预览">关闭</button></form>
+        </div>
+      </header>
+      <div id="aw-preview-content"></div>
+    </div>
+  </dialog>
+</section>
+</main></body>
+</html>
